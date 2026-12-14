@@ -14,7 +14,7 @@ output-es/
 generated-docs/
 toolchain/
 .psc-package/
-my-server
+imgbrd
 .psc*
 .purs*
 .psa*
