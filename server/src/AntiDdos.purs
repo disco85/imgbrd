@@ -70,6 +70,9 @@ getTaskWindow = Map.lookup
 mkTaskWindow :: Common.Millisec -> Window
 mkTaskWindow now = Window { start: now, count: 1 }
 
+incTaskCalls :: Window -> Window
+incTaskCalls (Window w) = Window $ w { count = w.count + 1 }
+
 newClientWindows :: AllClientWindows -> Common.ClientId -> TaskId -> Common.Millisec -> Effect Unit
 newClientWindows allClients clientId taskId now = do
   clientWindowsContainer <- Ref.new $ Map.singleton taskId $ mkTaskWindow now
@@ -299,6 +302,9 @@ isAllowed options allClients clientId taskId now = do
                             options.windowSize
                             now
                   pure $ TaskExceeded taskId retryAfter
-                else
+                else do
                   -- can be called, increment counter...
+                  Ref.modify_
+                    (Map.update (Just <<< incTaskCalls) taskId)
+                    client.windows
                   pure Allowed
