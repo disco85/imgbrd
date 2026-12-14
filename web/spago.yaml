@@ -1,0 +1,14 @@
+package:
+  name: web
+  dependencies:
+    - console
+    - effect
+    - flame
+    - prelude
+  test:
+    main: Test.Main
+    dependencies: []
+workspace:
+  packageSet:
+    registry: 85.5.0
+  extraPackages: {}

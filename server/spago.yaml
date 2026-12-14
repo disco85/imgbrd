@@ -1,0 +1,20 @@
+package:
+  name: server
+  dependencies:
+    - aff-promise
+    - console
+    - effect
+    - httpurple
+    - prelude
+    - simple-json
+  test:
+    main: Test.Main
+    dependencies: []
+workspace:
+  packageSet:
+    registry: 85.6.0
+  extraPackages: {}
+#  buildOpts:
+#    censorProjectWarnings:
+#       - UnusedName
+#      - ImplicitImport

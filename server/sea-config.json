@@ -1,0 +1,6 @@
+{
+  "main": "dist/server.cjs",
+  "mainFormat": "commonjs",
+  "output": "imgbrd",
+  "disableExperimentalSEAWarning": true
+}

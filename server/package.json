@@ -1,0 +1,9 @@
+{
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "ipaddr.js": "^2.5.0",
+    "linkpeek": "^3.6.6"
+  }
+}

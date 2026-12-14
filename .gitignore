@@ -7,3 +7,16 @@ node_modules
 # Generated files
 .psci
 output
+
+.pulp-cache/
+dist/
+output-es/
+generated-docs/
+toolchain/
+.psc-package/
+my-server
+.psc*
+.purs*
+.psa*
+.spago
+*~
