@@ -200,13 +200,26 @@ calcRetryAfterWhenTasksExceeded clientWindowsContainer windowSize now =
   $ remainsToEarliestTask clientWindowsContainer windowSize now
 
 
+calcRetryAfterWhenTaskExceeded
+  :: Window
+  -> Common.Millisec
+  -> Common.Millisec
+  -> RetryAfter
+calcRetryAfterWhenTaskExceeded (Window w) windowSize now =
+  Common.millisecToSec
+  $ fromMaybe windowSize
+  $ remainsToWindow windowSize w.start now
+
+
 -- |The result of try to call a function
 data Decision
   = Allowed
   | TaskExceeded TaskId Common.RetryAfter
+  -- |Too many tasks: see `maxTasks`
   | TasksExceeded Common.ClientId Common.RetryAfter
-  | ClientExceeded Common.ClientId Common.RetryAfter
+  -- |Too many clients: see `maxClients`
   | ClientsExceeded Common.RetryAfter
+  -- | ClientExceeded Common.ClientId Common.RetryAfter
 
 
 type WindowOptions =
@@ -235,6 +248,7 @@ isAllowed
 isAllowed options allClients clientId taskId now = do
   if options.noRestrictions then pure Allowed
   else
+    -- TODO remove stale
     -- look for options for such task...
     case Map.lookup taskId options.taskOptions of
       Nothing ->
@@ -275,6 +289,16 @@ isAllowed options allClients clientId taskId now = do
                   -- no such task but there is room to create it...
                   newTaskWindow client taskId now
                   pure Allowed
-              Just taskWindow ->
+              Just taskWindow@(Window w) ->
                 -- such task exists...
-                pure Allowed
+                if w.count + 1 > taskOptions.maxCount then do
+                  -- task calls exceeded...
+                  let retryAfter
+                        = calcRetryAfterWhenTaskExceeded
+                            taskWindow
+                            options.windowSize
+                            now
+                  pure $ TaskExceeded taskId retryAfter
+                else
+                  -- can be called, increment counter...
+                  pure Allowed
