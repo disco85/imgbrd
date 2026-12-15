@@ -1,4 +1,3 @@
-
 {- |
 
   :   client1   :   client2   :
@@ -16,10 +15,8 @@ import Prelude
 import Common as Common
 import Data.List as List
 import Data.Map as Map
-import Data.Functor (map)
 import Data.Foldable as Foldable
 import Data.Maybe (Maybe(..), fromMaybe)
-import Data.Traversable
 import Effect (Effect)
 import Effect.Ref as Ref
 
@@ -46,11 +43,14 @@ data Window = Window
 
 
 type ClientWindowsContainer = Map.Map TaskId Window
+
 type ClientWindows =
   {
     windows :: ClientWindowsContainer
   }
+
 type AllClientWindowsContainer = Map.Map Common.ClientId ClientWindows
+
 type AllClientWindows =
   {
     windows :: Ref.Ref AllClientWindowsContainer
@@ -177,6 +177,7 @@ remainsToLastTask clientWindowsContainer windowSize now =
   in slowestWindow
 
 
+-- |Calculates Retry-After when the number of clients exceeded
 calcRetryAfterWhenClientsExceeded
   :: AllClientWindowsContainer
   -> Common.Millisec
@@ -224,6 +225,7 @@ remainsToEarliestTask clientWindowsContainer windowSize now =
   in earliestWindow
 
 
+-- |Calculates Retry-After when the number of tasks exceeded
 calcRetryAfterWhenTasksExceeded
   :: ClientWindowsContainer
   -> Common.Millisec
@@ -235,6 +237,7 @@ calcRetryAfterWhenTasksExceeded clientWindowsContainer windowSize now =
   $ remainsToEarliestTask clientWindowsContainer windowSize now
 
 
+-- |Calculates Retry-After when the number of task calls exceeded
 calcRetryAfterWhenTaskExceeded
   :: Window
   -> Common.Millisec
@@ -246,6 +249,7 @@ calcRetryAfterWhenTaskExceeded (Window w) windowSize now =
   $ remainsToWindow windowSize w.start now
 
 
+-- |Removes outdated windows of tasks (aka `ClientWindows`), returns the new client windows (of tasks)
 removeOutdatedClientWindows
   :: ClientWindows
   -> Common.Millisec
@@ -253,12 +257,15 @@ removeOutdatedClientWindows
   -> Maybe ClientWindows
 removeOutdatedClientWindows client windowSize now =
   let clientWindows' = Map.mapMaybe removeOutdated client.windows
-  in if Map.isEmpty clientWindows' then Nothing
-     else Just { windows: clientWindows' }
+  in
+    if Map.isEmpty clientWindows' then Nothing
+    else Just { windows: clientWindows' }
   where
     removeOutdated (Window w)|now - w.start > windowSize = Nothing
                              |otherwise = Just $ Window w
 
+-- |Removes outdated widnows of tasks of all clients. It is effectful bcs it modifies
+-- |the reference in `AllClientWindows` (w/o to return something)
 removeOutdatedWindowsAndClients
   :: AllClientWindows
   -> Common.Millisec
@@ -271,33 +278,45 @@ removeOutdatedWindowsAndClients allClients windowSize now = do
       = removeOutdatedClientWindows clientWindows windowSize now
 
 
--- |The result of try to call a function
+-- |The result of try to call a task. `RetryAfter` arg is for the Web client
+-- |(must be set in HTTP header!) to retry the task
 data Decision
+  -- |Task may be called
   = Allowed
+  -- |Too many calls of the task
   | TaskExceeded TaskId Common.RetryAfter
   -- |Too many tasks: see `maxTasks`
   | TasksExceeded Common.ClientId Common.RetryAfter
   -- |Too many clients: see `maxClients`
   | ClientsExceeded Common.RetryAfter
-  -- | ClientExceeded Common.ClientId Common.RetryAfter
 
 
+-- |Parameters of the ANTI-DDoS module, the base one is a setup of task windows
 type WindowOptions =
   {
+    -- |Max number of task calls within the task window
     maxCount :: Int
   }
 
 
+-- |All parameters for ANTI-DDoS module
 type Options =
   {
+    -- |Max number of Web-clients
     maxClients     :: Int
+    -- |Max number of tasks for any client
   , maxTasks       :: Int
+    -- |Disable ANTI-DDoS module (all task call are allowed)
   , noRestrictions :: Boolean
+    -- |The size of a window
   , windowSize     :: Common.Millisec
+    -- |Individual options per a task
   , taskOptions    :: Map.Map TaskId WindowOptions
   }
 
 
+-- |Main API call: checks if a client may execute some task now. The time moment `now`
+-- |is needed to decide where we are inside windows, also - to calculate Retry-After
 isAllowed
   :: Options
   -> AllClientWindows
