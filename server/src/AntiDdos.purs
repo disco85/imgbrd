@@ -80,7 +80,7 @@ incrementClientTask
   -> Common.ClientId
   -> TaskId
   -> Effect Unit
-incrementClientTask allClients clientId taskId = do
+incrementClientTask allClients clientId taskId =
   Ref.modify_ (Map.update (Just <<< incrementTask) clientId) allClients.windows
   where
     incrementTask clientWindows
@@ -271,7 +271,7 @@ removeOutdatedWindowsAndClients
   -> Common.Millisec
   -> Common.Millisec
   -> Effect Unit
-removeOutdatedWindowsAndClients allClients windowSize now = do
+removeOutdatedWindowsAndClients allClients windowSize now =
   Ref.modify_ (Map.mapMaybe removeOutdated) allClients.windows
   where
     removeOutdated clientWindows
@@ -324,7 +324,7 @@ isAllowed
   -> TaskId
   -> Common.Millisec
   -> Effect Decision
-isAllowed options allClients clientId taskId now = do
+isAllowed options allClients clientId taskId now =
   if options.noRestrictions then pure Allowed
   else do
     -- remove outdated windows and clients if they have not tasks more...
