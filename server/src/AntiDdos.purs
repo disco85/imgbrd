@@ -1,3 +1,4 @@
+
 {- |
 
   :   client1   :   client2   :
@@ -47,7 +48,7 @@ data Window = Window
 type ClientWindowsContainer = Map.Map TaskId Window
 type ClientWindows =
   {
-    windows :: Ref.Ref ClientWindowsContainer
+    windows :: ClientWindowsContainer
   }
 type AllClientWindowsContainer = Map.Map Common.ClientId ClientWindows
 type AllClientWindows =
@@ -71,27 +72,48 @@ getTaskWindow = Map.lookup
 mkTaskWindow :: Common.Millisec -> Window
 mkTaskWindow now = Window { start: now, count: 1 }
 
-incTaskCalls :: Window -> Window
-incTaskCalls (Window w) = Window $ w { count = w.count + 1 }
+incrementTaskCalls :: Window -> Window
+incrementTaskCalls (Window w) = Window $ w { count = w.count + 1 }
 
-newClientWindows
+incrementClientTask
+  :: AllClientWindows
+  -> Common.ClientId
+  -> TaskId
+  -> Effect Unit
+incrementClientTask allClients clientId taskId = do
+  Ref.modify_ (Map.update (Just <<< incrementTask) clientId) allClients.windows
+  where
+    incrementTask clientWindows
+      = { windows: Map.update (Just <<< incrementTaskCalls) taskId clientWindows.windows }
+
+
+mkClientWindows :: TaskId -> Common.Millisec -> ClientWindows
+mkClientWindows taskId now = { windows: Map.singleton taskId $ mkTaskWindow now }
+
+
+insertClientWindows
   :: AllClientWindows
   -> Common.ClientId
   -> TaskId
   -> Common.Millisec
   -> Effect Unit
-newClientWindows allClients clientId taskId now = do
-  clientWindowsContainer <- Ref.new $ Map.singleton taskId $ mkTaskWindow now
-  let clientWindows = { windows: clientWindowsContainer }
-  Ref.modify_ (Map.insert clientId clientWindows) allClients.windows
+insertClientWindows allClients clientId taskId now =
+  Ref.modify_ (Map.insert clientId $ mkClientWindows taskId now) allClients.windows
 
-newTaskWindow
-  :: ClientWindows
+
+-- |Inserts a new task in the windows of the client tasks. If such task exists,
+-- |then replaces it. But if no such client, then no effect
+insertTaskWindow
+  :: AllClientWindows
+  -> Common.ClientId
   -> TaskId
   -> Common.Millisec
   -> Effect Unit
-newTaskWindow clientWindows taskId now = do
-  Ref.modify_ (Map.insert taskId $ mkTaskWindow now) clientWindows.windows
+insertTaskWindow allClients clientId taskId now =
+  Ref.modify_ (Map.update (Just <<< insertTask) clientId) allClients.windows
+  where
+    insertTask clientWindows
+      = { windows: Map.insert taskId (mkTaskWindow now) clientWindows.windows }
 
 
 {- |How much time is left now until the end of the window:
@@ -159,18 +181,18 @@ calcRetryAfterWhenClientsExceeded
   :: AllClientWindowsContainer
   -> Common.Millisec
   -> Common.Millisec
-  -> Effect RetryAfter
-calcRetryAfterWhenClientsExceeded allClientWindowsContainer windowSize now = do
-  allClientWindows :: List.List (Map.Map TaskId Window)
-    <- sequence
-    $ map (Ref.read <<< _.windows)
-    $ Map.values allClientWindowsContainer
-  let (remainsToLastTaskOfAllClients :: List.List Common.Millisec)
+  -> RetryAfter
+calcRetryAfterWhenClientsExceeded allClientWindowsContainer windowSize now =
+  let (allClientWindows :: List.List (Map.Map TaskId Window))
+        = map (_.windows)
+        $ Map.values allClientWindowsContainer
+      (remainsToLastTaskOfAllClients :: List.List Common.Millisec)
         = List.catMaybes
         $ map (\cwc -> remainsToLastTask cwc windowSize now) allClientWindows
       (mbRetryAfter :: Maybe Common.Millisec)
         = Foldable.minimum remainsToLastTaskOfAllClients
-  pure $ Common.millisecToSec $ fromMaybe windowSize mbRetryAfter
+  in
+    Common.millisecToSec $ fromMaybe windowSize mbRetryAfter
   -- TODO + random delay
 
 
@@ -224,30 +246,30 @@ calcRetryAfterWhenTaskExceeded (Window w) windowSize now =
   $ remainsToWindow windowSize w.start now
 
 
-removeOutdatedClientWindows
-  :: ClientWindows
-  -> Common.Millisec
-  -> Common.Millisec
-  -> Effect Unit
-removeOutdatedClientWindows client windowSize now = do
-  Ref.modify_ (Map.mapMaybe removeOutdated) client.windows
-  where
-    removeOutdated (Window w)|now - w.start > windowSize = Nothing
-                             |otherwise = Just $ Window w
+-- removeOutdatedClientWindows
+--   :: ClientWindows
+--   -> Common.Millisec
+--   -> Common.Millisec
+--   -> Effect Unit
+-- removeOutdatedClientWindows client windowSize now = do
+--   Ref.modify_ (Map.mapMaybe removeOutdated) client.windows
+--   where
+--     removeOutdated (Window w)|now - w.start > windowSize = Nothing
+--                              |otherwise = Just $ Window w
 
-removeOutdatedWindowsAndClients
-  :: AllClientWindows
-  -> Common.Millisec
-  -> Common.Millisec
-  -> Effect Unit
-removeOutdatedWindowsAndClients allClients windowSize now = do
-  allClientWindowsContainer <- Ref.read allClients.windows
-  sequence_
-    $ map (\clientWindows -> removeOutdatedClientWindows clientWindows windowSize now)
-    $ Map.values allClientWindowsContainer
-  Ref.modify_
-    (?_)
-    allClients.windows
+-- removeOutdatedWindowsAndClients
+--   :: AllClientWindows
+--   -> Common.Millisec
+--   -> Common.Millisec
+--   -> Effect Unit
+-- removeOutdatedWindowsAndClients allClients windowSize now = do
+--   allClientWindowsContainer <- Ref.read allClients.windows
+--   sequence_
+--     $ map (\clientWindows -> removeOutdatedClientWindows clientWindows windowSize now)
+--     $ Map.values allClientWindowsContainer
+--   Ref.modify_
+--     (?_)
+--     allClients.windows
 
 -- |The result of try to call a function
 data Decision
@@ -300,17 +322,17 @@ isAllowed options allClients clientId taskId now = do
             -- no such client...
             if getClientsNumber allClientWindowsContainer > options.maxClients then do
               -- no such client and no room to add it...
-              retryAfter <- calcRetryAfterWhenClientsExceeded
-                              allClientWindowsContainer
-                              options.windowSize
-                              now
+              let retryAfter = calcRetryAfterWhenClientsExceeded
+                                 allClientWindowsContainer
+                                 options.windowSize
+                                 now
               pure $ ClientsExceeded retryAfter
             else do
               -- no such client but there is room to create one...
-              newClientWindows allClients clientId taskId now
+              insertClientWindows allClients clientId taskId now
               pure Allowed
           Just client -> do
-            clientWindowsContainer <- Ref.read client.windows
+            let clientWindowsContainer = client.windows
             -- the client exists, find such task...
             case getTaskWindow taskId clientWindowsContainer of
               Nothing ->
@@ -325,7 +347,7 @@ isAllowed options allClients clientId taskId now = do
                   pure $ TasksExceeded clientId retryAfter
                 else do
                   -- no such task but there is room to create it...
-                  newTaskWindow client taskId now
+                  insertTaskWindow allClients clientId taskId now
                   pure Allowed
               Just taskWindow@(Window w) ->
                 -- such task exists...
@@ -339,7 +361,5 @@ isAllowed options allClients clientId taskId now = do
                   pure $ TaskExceeded taskId retryAfter
                 else do
                   -- can be called, increment counter...
-                  Ref.modify_
-                    (Map.update (Just <<< incTaskCalls) taskId)
-                    client.windows
+                  incrementClientTask allClients clientId taskId
                   pure Allowed
