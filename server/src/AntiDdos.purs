@@ -50,13 +50,18 @@ derive instance Eq TaskId
 derive instance Ord TaskId
 
 
+-- |Time window: we count calls inside it, its size is limited (see `windowSize`).
+-- |After its outdate, it is removed. New clients/calls create a new window.
 data Window = Window
   {
+    -- |When a window started
     start :: Common.Millisec
+    -- |The number of calls of some task inside this time window
   , count :: Int
   }
 
 
+-- |Task windows (or client's windows) are per task:
 type ClientWindowsContainer = Map.Map TaskId Window
 
 type ClientWindows =
@@ -64,10 +69,12 @@ type ClientWindows =
     windows :: ClientWindowsContainer
   }
 
+-- |Every client (indentified by `ClientId`) has its own windows
 type AllClientWindowsContainer = Map.Map Common.ClientId ClientWindows
 
 type AllClientWindows =
   {
+    -- |All windows in the sub-system: they are behind reference, to be butable
     windows :: Ref.Ref AllClientWindowsContainer
   }
 
@@ -87,9 +94,13 @@ getTaskWindow = Map.lookup
 mkTaskWindow :: Common.Millisec -> Window
 mkTaskWindow now = Window { start: now, count: 1 }
 
+-- |Unconditionally increment the calls number inside a window. The control of bounds
+-- |happens in `isAllowed` function where it is called (through `incrementClientTask`)
 incrementTaskCalls :: Window -> Window
 incrementTaskCalls (Window w) = Window $ w { count = w.count + 1 }
 
+-- |Similar to `incrementTaskCalls` but modifies the mutable container of all windows.
+-- |Sure the counter is incremented for a particular client and a task
 incrementClientTask
   :: AllClientWindows
   -> Common.ClientId
@@ -102,10 +113,13 @@ incrementClientTask allClients clientId taskId =
       = { windows: Map.update (Just <<< incrementTaskCalls) taskId clientWindows.windows }
 
 
+-- |Creates initial map: a window for some task, so a map with one entry: {task => window-started-now}
 mkClientWindows :: TaskId -> Common.Millisec -> ClientWindows
 mkClientWindows taskId now = { windows: Map.singleton taskId $ mkTaskWindow now }
 
 
+-- |Inserts an initial (1 entry) map of a window for a particular task, similarly to
+-- |`mkClientWindows` but really inserts it in the all windows common container
 insertClientWindows
   :: AllClientWindows
   -> Common.ClientId
