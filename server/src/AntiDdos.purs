@@ -32,6 +32,7 @@ type RetryAfter = Common.Sec
 -- |Long running tasks
 data TaskId
   = LinkPreviewTaskId
+
 derive instance Eq TaskId
 derive instance Ord TaskId
 
@@ -42,12 +43,12 @@ data Window = Window
   , count :: Int
   }
 
+
 type ClientWindowsContainer = Map.Map TaskId Window
 type ClientWindows =
   {
     windows :: Ref.Ref ClientWindowsContainer
   }
-
 type AllClientWindowsContainer = Map.Map Common.ClientId ClientWindows
 type AllClientWindows =
   {
@@ -73,13 +74,22 @@ mkTaskWindow now = Window { start: now, count: 1 }
 incTaskCalls :: Window -> Window
 incTaskCalls (Window w) = Window $ w { count = w.count + 1 }
 
-newClientWindows :: AllClientWindows -> Common.ClientId -> TaskId -> Common.Millisec -> Effect Unit
+newClientWindows
+  :: AllClientWindows
+  -> Common.ClientId
+  -> TaskId
+  -> Common.Millisec
+  -> Effect Unit
 newClientWindows allClients clientId taskId now = do
   clientWindowsContainer <- Ref.new $ Map.singleton taskId $ mkTaskWindow now
   let clientWindows = { windows: clientWindowsContainer }
   Ref.modify_ (Map.insert clientId clientWindows) allClients.windows
 
-newTaskWindow :: ClientWindows -> TaskId -> Common.Millisec -> Effect Unit
+newTaskWindow
+  :: ClientWindows
+  -> TaskId
+  -> Common.Millisec
+  -> Effect Unit
 newTaskWindow clientWindows taskId now = do
   Ref.modify_ (Map.insert taskId $ mkTaskWindow now) clientWindows.windows
 
@@ -134,7 +144,7 @@ I.e. the task that will outdate the last:
   :      :      :      :    ·  :
 -}
 remainsToLastTask
-  :: Map.Map TaskId Window
+  :: ClientWindowsContainer
   -> Common.Millisec
   -> Common.Millisec
   -> Maybe Common.Millisec
@@ -181,7 +191,7 @@ I.e. the task that will outdate the last:
              :         :
 -}
 remainsToEarliestTask
-  :: Map.Map TaskId Window
+  :: ClientWindowsContainer
   -> Common.Millisec
   -> Common.Millisec
   -> Maybe Common.Millisec
@@ -193,7 +203,7 @@ remainsToEarliestTask clientWindowsContainer windowSize now =
 
 
 calcRetryAfterWhenTasksExceeded
-  :: Map.Map TaskId Window
+  :: ClientWindowsContainer
   -> Common.Millisec
   -> Common.Millisec
   -> RetryAfter
@@ -213,6 +223,31 @@ calcRetryAfterWhenTaskExceeded (Window w) windowSize now =
   $ fromMaybe windowSize
   $ remainsToWindow windowSize w.start now
 
+
+removeOutdatedClientWindows
+  :: ClientWindows
+  -> Common.Millisec
+  -> Common.Millisec
+  -> Effect Unit
+removeOutdatedClientWindows client windowSize now = do
+  Ref.modify_ (Map.mapMaybe removeOutdated) client.windows
+  where
+    removeOutdated (Window w)|now - w.start > windowSize = Nothing
+                             |otherwise = Just $ Window w
+
+removeOutdatedWindowsAndClients
+  :: AllClientWindows
+  -> Common.Millisec
+  -> Common.Millisec
+  -> Effect Unit
+removeOutdatedWindowsAndClients allClients windowSize now = do
+  allClientWindowsContainer <- Ref.read allClients.windows
+  sequence_
+    $ map (\clientWindows -> removeOutdatedClientWindows clientWindows windowSize now)
+    $ Map.values allClientWindowsContainer
+  Ref.modify_
+    (?_)
+    allClients.windows
 
 -- |The result of try to call a function
 data Decision
