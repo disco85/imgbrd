@@ -246,30 +246,30 @@ calcRetryAfterWhenTaskExceeded (Window w) windowSize now =
   $ remainsToWindow windowSize w.start now
 
 
--- removeOutdatedClientWindows
---   :: ClientWindows
---   -> Common.Millisec
---   -> Common.Millisec
---   -> Effect Unit
--- removeOutdatedClientWindows client windowSize now = do
---   Ref.modify_ (Map.mapMaybe removeOutdated) client.windows
---   where
---     removeOutdated (Window w)|now - w.start > windowSize = Nothing
---                              |otherwise = Just $ Window w
+removeOutdatedClientWindows
+  :: ClientWindows
+  -> Common.Millisec
+  -> Common.Millisec
+  -> Maybe ClientWindows
+removeOutdatedClientWindows client windowSize now =
+  let clientWindows' = Map.mapMaybe removeOutdated client.windows
+  in if Map.isEmpty clientWindows' then Nothing
+     else Just { windows: clientWindows' }
+  where
+    removeOutdated (Window w)|now - w.start > windowSize = Nothing
+                             |otherwise = Just $ Window w
 
--- removeOutdatedWindowsAndClients
---   :: AllClientWindows
---   -> Common.Millisec
---   -> Common.Millisec
---   -> Effect Unit
--- removeOutdatedWindowsAndClients allClients windowSize now = do
---   allClientWindowsContainer <- Ref.read allClients.windows
---   sequence_
---     $ map (\clientWindows -> removeOutdatedClientWindows clientWindows windowSize now)
---     $ Map.values allClientWindowsContainer
---   Ref.modify_
---     (?_)
---     allClients.windows
+removeOutdatedWindowsAndClients
+  :: AllClientWindows
+  -> Common.Millisec
+  -> Common.Millisec
+  -> Effect Unit
+removeOutdatedWindowsAndClients allClients windowSize now = do
+  Ref.modify_ (Map.mapMaybe removeOutdated) allClients.windows
+  where
+    removeOutdated clientWindows
+      = removeOutdatedClientWindows clientWindows windowSize now
+
 
 -- |The result of try to call a function
 data Decision
@@ -307,8 +307,9 @@ isAllowed
   -> Effect Decision
 isAllowed options allClients clientId taskId now = do
   if options.noRestrictions then pure Allowed
-  else
-    -- TODO remove stale
+  else do
+    -- remove outdated windows and clients if they have not tasks more...
+    removeOutdatedWindowsAndClients allClients options.windowSize now
     -- look for options for such task...
     case Map.lookup taskId options.taskOptions of
       Nothing ->
