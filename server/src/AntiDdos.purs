@@ -1,4 +1,19 @@
-{- |
+{- |Very simple ANTI-DDoS protection on the server side. The idea is:
+
+we can have multiple Web-clients (identified by `Common.ClientId`). And the server can constraint
+frequency of some special tasks execution using a time window (long `windowSize`): it just counts
+the number of calls of a particular task. Every task has its own limit of calls number in a window
+(but a window size is the same for each task). If calls number exceeded - the call is "rejected"
+(see `isAllowed` function - it recommends a call to be rejected returning False). When the window
+outdates (the `windowSize` is passed), such window is removed and the counting starts a new window.
+Every new client leads to a new client slot. Restrictions are:
+
+- client slots number
+- tasks number inside a client slot
+- numer of calls of a task (this option is per task)
+
+Optionally this protection can be turned off as well (see `noRestrictions`).
+Simplified scheme of work (clients and tasks actually can overlap each other):
 
   :   client1   :   client2   :
   :      :      :      :      :
