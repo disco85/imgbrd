@@ -1,16 +1,17 @@
 {- |Very simple ANTI-DDoS protection on the server side. The idea is:
 
-we can have multiple Web-clients (identified by `Common.ClientId`). And the server can constraint
-frequency of some special tasks execution using a time window (long `windowSize`): it just counts
-the number of calls of a particular task. Every task has its own limit of calls number in a window
-(but a window size is the same for each task). If calls number exceeded - the call is "rejected"
-(see `isAllowed` function - it recommends a call to be rejected returning False). When the window
-outdates (the `windowSize` is passed), such window is removed and the counting starts a new window.
-Every new client leads to a new client slot. Restrictions are:
+we can have multiple Web-clients (identified by `Common.ClientId`). And the server can
+constraint frequency of some special tasks execution using a time window (long `windowSize`): it
+just counts the number of calls of a particular task. Every task has its own limit of calls
+number in a window (but a window size is the same for each task). If calls number exceeded - the
+call is "rejected" (see `isAllowed` function - it recommends a call to be rejected returning
+appropriate `Decision`). When the window outdates (the `windowSize` is passed), such window is
+removed and the counting starts a new window.  Every new client leads to a new client
+slot. Restrictions are:
 
 - client slots number
 - tasks number inside a client slot
-- numer of calls of a task (this option is per task)
+- number of calls of a task (this option is per task)
 
 Optionally this protection can be turned off as well (see `noRestrictions`).
 Simplified scheme of work (clients and tasks actually can overlap each other):
@@ -30,17 +31,29 @@ asynchronous boundaries between reading and updating the state without
 adding appropriate synchronization.
 -}
 
-module AntiDdos where
+module AntiDdos
+  ( newAntiDdos
+  , isAllowed
+  , AllClientWindows
+  , TaskId
+  , Window
+  , Decision
+  , AllClientWindowsContainer
+  , Options
+  , Options_
+  , WindowOptions
+  , ClientWindows
+  , ClientWindowsContainer
+  ) where
 
 import Prelude
 import Common as Common
 import Control.Monad.Except (runExceptT, throwError)
--- import Control.Monad (unless, when)
 import Data.Either (Either)
 import Data.List as List
 import Data.Map as Map
 import Data.Foldable as Foldable
-import Data.Maybe (Maybe(..), fromMaybe)
+import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Tuple (Tuple, snd)
 import Effect (Effect)
 import Effect.Class (liftEffect)
@@ -79,7 +92,7 @@ type Options_ task_options =
   , noRestrictions :: Boolean
     -- |The size of a window
   , windowSize     :: Common.Millisec
-    -- |Common for all tasks max number of tasks within a window,
+    -- |Common for all tasks maximum number of calls per task within a window,
     -- |or set it individually per task in `taskOptions`
   , tasksMaxCount  :: Maybe Int
     -- |Individual options per a task
@@ -132,6 +145,18 @@ getClientWindows = Map.lookup
 
 getTaskWindow :: TaskId -> ClientWindowsContainer -> Maybe Window
 getTaskWindow = Map.lookup
+
+-- |Builds `WindowOptions` for the task if they were configured. Else tries to build
+-- |them from default common values if they were passed
+getEffectiveTaskOptions :: Options -> TaskId -> Maybe WindowOptions
+getEffectiveTaskOptions options taskId =
+  case Map.lookup taskId options.taskOptions of
+    Nothing ->
+      map
+        (\maxCount -> { maxCount })
+        options.tasksMaxCount
+    r -> r
+
 
 mkTaskWindow :: Common.Millisec -> Window
 mkTaskWindow now = Window { start: now, count: 1 }
@@ -367,9 +392,11 @@ data Decision
 -- |Creates main data for the ANTI-DDoS
 newAntiDdos :: AntiDdosOptions -> Effect (Either String AllClientWindows)
 newAntiDdos options = runExceptT do
-  unless (options.maxClients >= 0) $ throwError "ANTI-DDoS maxClients must be >= 0"
-  unless (options.maxTasks >= 0) $ throwError "ANTI-DDoS maxTasks must be >= 0"
-  unless (options.windowSize < 0.0) $ throwError "ANTI-DDoS windowSize must be > 0.0"
+  unless (options.maxClients > 0) $ throwError "ANTI-DDoS maxClients must be >= 0"
+  unless (options.maxTasks > 0) $ throwError "ANTI-DDoS maxTasks must be >= 0"
+  unless (options.windowSize > 0.0) $ throwError "ANTI-DDoS windowSize must be > 0.0"
+  unless (maybe true (_ >= 0) options.tasksMaxCount)
+    $ throwError "ANTI-DDoS tasksMaxCount must be >= 0"
   when (Foldable.any (\el -> (snd el).maxCount < 0) options.taskOptions)
     $ throwError "ANTI-DDoS tasks maxCount must be >= 0"
   let options' = options { taskOptions = Map.fromFoldable options.taskOptions }
@@ -391,60 +418,61 @@ isAllowed allClients clientId taskId now =
     -- remove outdated windows and clients if they have not tasks more...
     removeOutdatedWindowsAndClients allClients allClients.options.windowSize now
     -- look for options for such task...
-    case Map.lookup taskId allClients.options.taskOptions of
+    case getEffectiveTaskOptions allClients.options taskId of
       Nothing ->
         -- no options for such task, so allowed, by default...
         pure Allowed
       Just taskOptions -> do
-        let taskMaxCount = fromMaybe taskOptions.maxCount allClients.options.tasksMaxCount
-        allClientWindowsContainer <- Ref.read allClients.windows
-        -- there are options for task, try to find such client...
-        case getClientWindows clientId allClientWindowsContainer of
-          Nothing ->
-            -- no such client...
-            if getClientsNumber allClientWindowsContainer >= allClients.options.maxClients then do
-              -- no such client and no room to add it...
-              let retryAfter = calcRetryAfterWhenClientsExceeded
-                                 allClientWindowsContainer
-                                 allClients.options.windowSize
-                                 now
-              pure $ ClientsExceeded retryAfter
-            else do
-              -- no such client but there is room to create one...
-              insertClientWindows allClients clientId taskId now
-              pure Allowed
-          Just client -> do
-            let clientWindowsContainer = client.windows
-            -- the client exists, find such task...
-            case getTaskWindow taskId clientWindowsContainer of
-              Nothing ->
-                -- no such task before called...
-                if taskMaxCount == 0 then
-                  -- no such task before but we cannot create it bcs allowed number of calls is 0...
-                  pure $ TaskDisabled taskId
-                else if getTasksNumber clientWindowsContainer >= allClients.options.maxTasks then do
-                  -- no such task and no room to add it...
-                  let retryAfter
-                        = calcRetryAfterWhenTasksExceeded
-                            clientWindowsContainer
-                            allClients.options.windowSize
-                            now
-                  pure $ TasksExceeded clientId retryAfter
-                else do
-                  -- no such task but there is room to create it...
-                  insertTaskWindow allClients clientId taskId now
-                  pure Allowed
-              Just taskWindow@(Window w) ->
-                -- such task exists...
-                if w.count >= taskMaxCount then do
-                  -- task calls exceeded...
-                  let retryAfter
-                        = calcRetryAfterWhenTaskExceeded
-                            taskWindow
-                            allClients.options.windowSize
-                            now
-                  pure $ TaskExceeded taskId retryAfter
-                else do
-                  -- can be called, increment counter...
-                  incrementClientTask allClients clientId taskId
-                  pure Allowed
+        if taskOptions.maxCount == 0 then
+          -- regardless to task existence: if the allowed number of it calls is 0...
+          pure $ TaskDisabled taskId
+        else do
+          -- maybe the task exists, maybe no, but it may have more than 0 calls...
+          allClientWindowsContainer <- Ref.read allClients.windows
+          -- there are options for task, try to find such client...
+          case getClientWindows clientId allClientWindowsContainer of
+            Nothing ->
+              -- no such client...
+              if getClientsNumber allClientWindowsContainer >= allClients.options.maxClients then do
+                -- no such client and no room to add it...
+                let retryAfter = calcRetryAfterWhenClientsExceeded
+                                   allClientWindowsContainer
+                                   allClients.options.windowSize
+                                   now
+                pure $ ClientsExceeded retryAfter
+              else do
+                -- no such client but there is room to create one...
+                insertClientWindows allClients clientId taskId now
+                pure Allowed
+            Just client -> do
+              let clientWindowsContainer = client.windows
+              -- the client exists, find such task...
+              case getTaskWindow taskId clientWindowsContainer of
+                Nothing ->
+                  -- no such task before called...
+                  if getTasksNumber clientWindowsContainer >= allClients.options.maxTasks then do
+                    -- no such task and no room to add it...
+                    let retryAfter
+                          = calcRetryAfterWhenTasksExceeded
+                              clientWindowsContainer
+                              allClients.options.windowSize
+                              now
+                    pure $ TasksExceeded clientId retryAfter
+                  else do
+                    -- no such task but there is room to create it...
+                    insertTaskWindow allClients clientId taskId now
+                    pure Allowed
+                Just taskWindow@(Window w) ->
+                  -- such task exists...
+                  if w.count >= taskOptions.maxCount then do
+                    -- task calls exceeded...
+                    let retryAfter
+                          = calcRetryAfterWhenTaskExceeded
+                              taskWindow
+                              allClients.options.windowSize
+                              now
+                    pure $ TaskExceeded taskId retryAfter
+                  else do
+                    -- can be called, increment counter...
+                    incrementClientTask allClients clientId taskId
+                    pure Allowed
