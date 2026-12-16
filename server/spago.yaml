@@ -9,11 +9,15 @@ package:
     - simple-json
   test:
     main: Test.Main
-    dependencies: []
+    dependencies:
+      - quickcheck
+      - spec
+      - spec-node
 workspace:
   packageSet:
     registry: 85.6.0
   extraPackages: {}
+
 #  buildOpts:
 #    censorProjectWarnings:
 #       - UnusedName
