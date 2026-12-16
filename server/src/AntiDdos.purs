@@ -79,8 +79,11 @@ type Options_ task_options =
   , noRestrictions :: Boolean
     -- |The size of a window
   , windowSize     :: Common.Millisec
+    -- |Common for all tasks max number of tasks within a window,
+    -- |or set it individually per task in `taskOptions`
+  , tasksMaxCount  :: Maybe Int
     -- |Individual options per a task
-  , taskOptions    :: task_options -- Map.Map TaskId WindowOptions
+  , taskOptions    :: task_options
   }
 
 type AntiDdosOptions = Options_ (List.List (Tuple TaskId WindowOptions))
@@ -393,6 +396,7 @@ isAllowed allClients clientId taskId now =
         -- no options for such task, so allowed, by default...
         pure Allowed
       Just taskOptions -> do
+        let taskMaxCount = fromMaybe taskOptions.maxCount allClients.options.tasksMaxCount
         allClientWindowsContainer <- Ref.read allClients.windows
         -- there are options for task, try to find such client...
         case getClientWindows clientId allClientWindowsContainer of
@@ -415,7 +419,8 @@ isAllowed allClients clientId taskId now =
             case getTaskWindow taskId clientWindowsContainer of
               Nothing ->
                 -- no such task before called...
-                if taskOptions.maxCount == 0 then
+                if taskMaxCount == 0 then
+                  -- no such task before but we cannot create it bcs allowed number of calls is 0...
                   pure $ TaskDisabled taskId
                 else if getTasksNumber clientWindowsContainer >= allClients.options.maxTasks then do
                   -- no such task and no room to add it...
@@ -431,7 +436,7 @@ isAllowed allClients clientId taskId now =
                   pure Allowed
               Just taskWindow@(Window w) ->
                 -- such task exists...
-                if w.count >= taskOptions.maxCount then do
+                if w.count >= taskMaxCount then do
                   -- task calls exceeded...
                   let retryAfter
                         = calcRetryAfterWhenTaskExceeded
