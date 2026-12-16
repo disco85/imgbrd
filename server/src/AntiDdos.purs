@@ -392,8 +392,8 @@ data Decision
 -- |Creates main data for the ANTI-DDoS
 newAntiDdos :: AntiDdosOptions -> Effect (Either String AllClientWindows)
 newAntiDdos options = runExceptT do
-  unless (options.maxClients > 0) $ throwError "ANTI-DDoS maxClients must be >= 0"
-  unless (options.maxTasks > 0) $ throwError "ANTI-DDoS maxTasks must be >= 0"
+  unless (options.maxClients > 0) $ throwError "ANTI-DDoS maxClients must be > 0"
+  unless (options.maxTasks > 0) $ throwError "ANTI-DDoS maxTasks must be > 0"
   unless (options.windowSize > 0.0) $ throwError "ANTI-DDoS windowSize must be > 0.0"
   unless (maybe true (_ >= 0) options.tasksMaxCount)
     $ throwError "ANTI-DDoS tasksMaxCount must be >= 0"
