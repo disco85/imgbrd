@@ -44,21 +44,37 @@ module AntiDdos
   , WindowOptions
   , ClientWindows
   , ClientWindowsContainer
+  , class AntiDdosStorage
+  , readAllClientWindows
+  , readOptions
+  , modifyAllClientWindows
+  , atomically
   ) where
 
 import Prelude
 import Common as Common
+import Control.Monad.Reader.Trans (ReaderT, ask, runReaderT)
+import Control.Monad.Reader.Class (class MonadAsk)
 import Control.Monad.Except (runExceptT, throwError)
+-- import Control.Apply (class Apply)
+-- import Control.Bind (class Bind)
+-- import Control.Applicative (class Applicative)
 import Data.Either (Either)
 import Data.List as List
 import Data.Map as Map
 import Data.Foldable as Foldable
+-- import Data.Functor (class Functor)
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Tuple (Tuple, snd)
 import Effect (Effect)
-import Effect.Class (liftEffect)
+import Effect.Class (liftEffect, class MonadEffect)
 import Effect.Ref as Ref
 
+
+-- TODO 1: Extract Ref relared code in some way, so to be load-balancing ready
+--         Maybe to a separate monad?
+-- TODO 2: Maybe to change noRestrictions to be unconditionally "allowed"/"denied"/"follow std logic" ?
+-- TODO 3: JSON instances (?) for options (they will be a part of config)
 
 -- |Retry-After in seconds >= 0, see
 -- |https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After
@@ -133,6 +149,54 @@ type AllClientWindows =
   , options :: Options
   }
 
+-- |Abstracting away from a concrete `Ref.Ref` type so the ANTI-DDoS algorithm can be used
+-- |with other storages of task windows of all clients and their options: for load-balanced
+-- |architecture it can be some memory stored cache, Redis, etc. In this case I have create
+-- |a new type instead `AntiDdosM` and to implement for it this - `AntiDdosStorage` interface.
+-- |Sure, this interface could be with finer granulation - not to read data about all clients
+-- |and tasks but tbh I don't expect this data to be small - but its modification will need
+-- |to be atomic (transaction like, so to avoid race with a modification the same gotten data
+-- |by different nodes/processes)
+class Monad m <= AntiDdosStorage m where
+  readAllClientWindows   :: m AllClientWindowsContainer
+  readOptions            :: m Options
+  modifyAllClientWindows :: (AllClientWindowsContainer -> AllClientWindowsContainer) -> m Unit
+  -- |it must guarantee that the entire enclosed computation is isolated, not merely that
+  -- |individual reads and writes are atomic (transaction or atomic server-side operation)
+  atomically             :: forall a. m a -> m a
+
+-- |My concrete type for `AntiDdosStorage` monad
+newtype AntiDdosM res = AntiDdosM (ReaderT AllClientWindows Effect res)
+
+-- Instances of classes required to be written so to treat `AntiDdosM` as a Monad:
+derive newtype instance Apply AntiDdosM
+derive newtype instance Functor AntiDdosM
+derive newtype instance Applicative AntiDdosM
+derive newtype instance Bind AntiDdosM
+derive newtype instance MonadAsk AllClientWindows AntiDdosM
+derive newtype instance MonadEffect AntiDdosM
+derive newtype instance Monad AntiDdosM
+
+-- |Implementation of `AntiDdosStorage` interface for `AntiDdosM` type
+instance AntiDdosStorage AntiDdosM where
+  readAllClientWindows = do
+    allClients <- ask
+    liftEffect $ Ref.read allClients.windows
+
+  readOptions = do
+    allClients <- ask
+    pure allClients.options
+
+  modifyAllClientWindows modFn = do
+    allClients <- ask
+    liftEffect $ Ref.modify_ modFn allClients.windows
+
+  -- |for `Ref` based implementation we assume NodeJS serves a handler
+  -- |in a single-thread loop (Effect monad!) so handlers are not
+  -- |interleaved/overlapped. But other `AntiDdosStorage` implementations
+  -- |have to provide real atomicity!
+  atomically computation = computation
+
 
 getClientsNumber :: AllClientWindowsContainer -> Int
 getClientsNumber = Map.size
@@ -169,47 +233,63 @@ incrementTaskCalls (Window w) = Window $ w { count = w.count + 1 }
 -- |Similar to `incrementTaskCalls` but modifies the mutable container of all windows.
 -- |Sure the counter is incremented for a particular client and a task
 incrementClientTask
-  :: AllClientWindows
-  -> Common.ClientId
+  :: forall m
+   . AntiDdosStorage m
+  => Common.ClientId
   -> TaskId
-  -> Effect Unit
-incrementClientTask allClients clientId taskId =
-  Ref.modify_ (Map.update (Just <<< incrementTask) clientId) allClients.windows
+  -> m Unit
+incrementClientTask clientId taskId =
+  modifyAllClientWindows
+    (Map.update (Just <<< incrementTask) clientId)
   where
     incrementTask clientWindows
-      = { windows: Map.update (Just <<< incrementTaskCalls) taskId clientWindows.windows }
+      = { windows:
+            Map.update
+              (Just <<< incrementTaskCalls)
+              taskId
+              clientWindows.windows
+        }
 
 
 -- |Creates initial map: a window for some task, so a map with one entry: {task => window-started-now}
 mkClientWindows :: TaskId -> Common.Millisec -> ClientWindows
-mkClientWindows taskId now = { windows: Map.singleton taskId $ mkTaskWindow now }
+mkClientWindows taskId now
+  = { windows: Map.singleton taskId $ mkTaskWindow now }
 
 
 -- |Inserts an initial (1 entry) map of a window for a particular task, similarly to
 -- |`mkClientWindows` but really inserts it in the all windows common container
 insertClientWindows
-  :: AllClientWindows
-  -> Common.ClientId
+  :: forall m
+   . AntiDdosStorage m
+  => Common.ClientId
   -> TaskId
   -> Common.Millisec
-  -> Effect Unit
-insertClientWindows allClients clientId taskId now =
-  Ref.modify_ (Map.insert clientId $ mkClientWindows taskId now) allClients.windows
+  -> m Unit
+insertClientWindows clientId taskId now =
+  modifyAllClientWindows
+    (Map.insert clientId $ mkClientWindows taskId now)
 
 
 -- |Inserts a new task in the windows of the client tasks. If such task exists,
 -- |then replaces it. But if no such client, then no effect
 insertTaskWindow
-  :: AllClientWindows
-  -> Common.ClientId
+  :: forall m
+   . AntiDdosStorage m
+  => Common.ClientId
   -> TaskId
   -> Common.Millisec
-  -> Effect Unit
-insertTaskWindow allClients clientId taskId now =
-  Ref.modify_ (Map.update (Just <<< insertTask) clientId) allClients.windows
+  -> m Unit
+insertTaskWindow clientId taskId now =
+  modifyAllClientWindows (Map.update (Just <<< insertTask) clientId)
   where
     insertTask clientWindows
-      = { windows: Map.insert taskId (mkTaskWindow now) clientWindows.windows }
+      = { windows:
+            Map.insert
+              taskId
+              (mkTaskWindow now)
+              clientWindows.windows
+        }
 
 
 {- |How much time is left now until the end of the window:
@@ -363,12 +443,13 @@ removeOutdatedClientWindows client windowSize now =
 -- |Removes outdated widnows of tasks of all clients. It is effectful bcs it modifies
 -- |the reference in `AllClientWindows` (w/o to return something)
 removeOutdatedWindowsAndClients
-  :: AllClientWindows
+  :: forall m
+   . AntiDdosStorage m
+  => Common.Millisec
   -> Common.Millisec
-  -> Common.Millisec
-  -> Effect Unit
-removeOutdatedWindowsAndClients allClients windowSize now =
-  Ref.modify_ (Map.mapMaybe removeOutdated) allClients.windows
+  -> m Unit
+removeOutdatedWindowsAndClients windowSize now =
+  modifyAllClientWindows (Map.mapMaybe removeOutdated)
   where
     removeOutdated clientWindows
       = removeOutdatedClientWindows clientWindows windowSize now
@@ -404,21 +485,32 @@ newAntiDdos options = runExceptT do
   pure { windows: allClients, options: options' }
 
 
+runAntiDdosM
+  :: forall a
+   . AllClientWindows
+  -> AntiDdosM a
+  -> Effect a
+runAntiDdosM env (AntiDdosM computation) =
+  runReaderT computation env
+
+
 -- |Main API call: checks if a client may execute some task now. The time moment `now`
 -- |is needed to decide where we are inside windows, also - to calculate Retry-After
 isAllowed
-  :: AllClientWindows
-  -> Common.ClientId
+  :: forall m
+   . AntiDdosStorage m
+  => Common.ClientId
   -> TaskId
   -> Common.Millisec
-  -> Effect Decision
-isAllowed allClients clientId taskId now =
-  if allClients.options.noRestrictions then pure Allowed
+  -> m Decision
+isAllowed clientId taskId now = atomically do
+  options <- readOptions
+  if options.noRestrictions then pure Allowed
   else do
     -- remove outdated windows and clients if they have not tasks more...
-    removeOutdatedWindowsAndClients allClients allClients.options.windowSize now
+    removeOutdatedWindowsAndClients options.windowSize now
     -- look for options for such task...
-    case getEffectiveTaskOptions allClients.options taskId of
+    case getEffectiveTaskOptions options taskId of
       Nothing ->
         -- no options for such task, so allowed, by default...
         pure Allowed
@@ -428,21 +520,21 @@ isAllowed allClients clientId taskId now =
           pure $ TaskDisabled taskId
         else do
           -- maybe the task exists, maybe no, but it may have more than 0 calls...
-          allClientWindowsContainer <- Ref.read allClients.windows
+          allClientWindowsContainer <- readAllClientWindows
           -- there are options for task, try to find such client...
           case getClientWindows clientId allClientWindowsContainer of
             Nothing ->
               -- no such client...
-              if getClientsNumber allClientWindowsContainer >= allClients.options.maxClients then do
+              if getClientsNumber allClientWindowsContainer >= options.maxClients then do
                 -- no such client and no room to add it...
                 let retryAfter = calcRetryAfterWhenClientsExceeded
                                    allClientWindowsContainer
-                                   allClients.options.windowSize
+                                   options.windowSize
                                    now
                 pure $ ClientsExceeded retryAfter
               else do
                 -- no such client but there is room to create one...
-                insertClientWindows allClients clientId taskId now
+                insertClientWindows clientId taskId now
                 pure Allowed
             Just client -> do
               let clientWindowsContainer = client.windows
@@ -450,17 +542,17 @@ isAllowed allClients clientId taskId now =
               case getTaskWindow taskId clientWindowsContainer of
                 Nothing ->
                   -- no such task before called...
-                  if getTasksNumber clientWindowsContainer >= allClients.options.maxTasks then do
+                  if getTasksNumber clientWindowsContainer >= options.maxTasks then do
                     -- no such task and no room to add it...
                     let retryAfter
                           = calcRetryAfterWhenTasksExceeded
                               clientWindowsContainer
-                              allClients.options.windowSize
+                              options.windowSize
                               now
                     pure $ TasksExceeded clientId retryAfter
                   else do
                     -- no such task but there is room to create it...
-                    insertTaskWindow allClients clientId taskId now
+                    insertTaskWindow clientId taskId now
                     pure Allowed
                 Just taskWindow@(Window w) ->
                   -- such task exists...
@@ -469,10 +561,10 @@ isAllowed allClients clientId taskId now =
                     let retryAfter
                           = calcRetryAfterWhenTaskExceeded
                               taskWindow
-                              allClients.options.windowSize
+                              options.windowSize
                               now
                     pure $ TaskExceeded taskId retryAfter
                   else do
                     -- can be called, increment counter...
-                    incrementClientTask allClients clientId taskId
+                    incrementClientTask clientId taskId
                     pure Allowed

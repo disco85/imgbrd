@@ -6,6 +6,7 @@ package:
     - effect
     - httpurple
     - prelude
+    - node-sqlite
     - simple-json
   test:
     main: Test.Main

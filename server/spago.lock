@@ -9,6 +9,7 @@
             "console",
             "effect",
             "httpurple",
+            "node-sqlite",
             "prelude",
             "simple-json"
           ]
@@ -1464,6 +1465,27 @@
         "posix-types",
         "prelude",
         "strings"
+      ]
+    },
+    "node-sqlite": {
+      "type": "registry",
+      "version": "0.3.0",
+      "integrity": "sha256-LpcZ4A6lZMzabvR6arQ5qSAnW0jqmPL4mgQMKTWcVzk=",
+      "dependencies": [
+        "bifunctors",
+        "effect",
+        "either",
+        "exceptions",
+        "foldable-traversable",
+        "foreign",
+        "integers",
+        "lists",
+        "maybe",
+        "nullable",
+        "prelude",
+        "record",
+        "strings",
+        "transformers"
       ]
     },
     "node-streams": {
