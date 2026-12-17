@@ -1,18 +1,27 @@
 module Common where
 
-import Prelude ((/), (<<<))
+import Prelude
+
+import Effect (Effect)
+import Effect.Now as Now
+import Data.DateTime.Instant (unInstant)
+import Data.Show (class Show)
 import Data.Eq (class Eq)
 import Data.Ord (class Ord)
 import Data.Int (ceil)
-import Data.Maybe (Maybe)
+import Data.Maybe (Maybe(..))
 import Ip as Ip
 
 
-data IpType
-  = UsualIp
+data IpPrivacy
+  = ClearIp
   | TorIp
-derive instance Eq IpType
-derive instance Ord IpType
+derive instance Eq IpPrivacy
+derive instance Ord IpPrivacy
+
+instance Show IpPrivacy where
+  show ClearIp = "Clearnet"
+  show TorIp = "TOR"
 
 class Default a where
   def :: a
@@ -27,6 +36,12 @@ millisecToSec :: Millisec -> Sec
 millisecToSec = ceil <<< (_ / 1000.0)
 
 
+timeNow :: Effect Millisec
+timeNow = do
+  t <- Now.now
+  pure $ unInstant t
+
+
 -- |Encrypted client id saved in cookies
 newtype CookieClientId = CookieClientId String
 derive instance Eq CookieClientId
@@ -38,8 +53,17 @@ type ClientId =
   {
     idFromCookies :: Maybe CookieClientId
   , ipAddress     :: Ip.IPAddress
-  , ipType        :: IpType
+  , ipPrivacy     :: IpPrivacy
   }
+
+
+-- |Mostly useful for tests
+clearnetClientId :: Ip.IPAddress -> ClientId
+clearnetClientId ip
+  = { idFromCookies: Nothing
+    , ipAddress: ip
+    , ipPrivacy: ClearIp
+    }
 
 
 -- |When some HTTP request in rejected with HTTP 492, 503, the header 'Retry-After'

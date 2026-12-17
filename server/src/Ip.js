@@ -1,11 +1,11 @@
 /*import { Left, Right } from "../Data.Either/index.js";
 import ipaddr from "ipaddr.js";
 export const _parse = input => {
-  try {
-    return Right(ipaddr.parse(input));
-  } catch (e) {
-    return Left(e.message);
-  }
+try {
+return Right(ipaddr.parse(input));
+} catch (e) {
+return Left(e.message);
+}
 };*/
 import ipaddr from "ipaddr.js";
 
@@ -18,11 +18,11 @@ export const parseImpl = (left, right, input) => {
 };
 
 
-export const toString = ip => ip.toString();
+export const toStringImpl = ip => ip.toString();
 
 
 // Compares 2 IPAddress a, b for equality
-export const eqIPAddress = a => b => {
+export const eqIPAddressImpl = a => b => {
   if (a.kind() !== b.kind()) return false;
 
   if (a.kind() === "ipv4") {
@@ -50,7 +50,7 @@ export const eqIPAddress = a => b => {
 
 
 // Compares IPs for ordering. Returns -1, 0, 1
-export const compareIPAddress = a => b => {
+export const compareIPAddressImpl = a => b => {
   const ak = a.kind();
   const bk = b.kind();
 
@@ -79,4 +79,42 @@ export const compareIPAddress = a => b => {
   }
 
   return compareArrays(a.parts, b.parts);
+};
+
+
+export const fromByte4Impl = a => b => c => d =>
+  ipaddr.fromByteArray([a, b, c, d]);
+
+
+export const fromByte16Impl =
+  a => b => c => d =>
+  e => f => g => h =>
+  i => j => k => l =>
+  m => n => o => p =>
+    ipaddr.fromByteArray([
+      a, b, c, d,
+      e, f, g, h,
+      i, j, k, l,
+      m, n, o, p
+    ]);
+
+
+export const toByteArrayImpl = (byte4, byte16, ip) => {
+  const bytes = ip.toByteArray();
+
+  if (bytes.length === 4) {
+    return byte4(
+      bytes[0],
+      bytes[1],
+      bytes[2],
+      bytes[3]
+    );
+  }
+
+  return byte16(
+    bytes[0], bytes[1], bytes[2], bytes[3],
+    bytes[4], bytes[5], bytes[6], bytes[7],
+    bytes[8], bytes[9], bytes[10], bytes[11],
+    bytes[12], bytes[13], bytes[14], bytes[15]
+  );
 };

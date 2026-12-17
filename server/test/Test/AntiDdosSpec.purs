@@ -9,6 +9,7 @@ import Data.Either (Either(..))
 import Test.Spec (Spec, describe, it)
 import Test.Spec.Assertions (shouldEqual, fail)
 import Test.QuickCheck (quickCheck')
+import Ip as Ip
 
 
 spec :: Spec Unit
@@ -18,14 +19,14 @@ spec = do
     it "should prove that 1 equals 1" do
       let
         options = defaultAntiDdosOptionsWith \o -> o { maxClients=2, maxTasks=2 }
-        -- clientId1 = ClientId { Nothing, }
+        clientId1 = clearnetClientId $ Ip.fromByte4 $ Ip.Byte4 192 168 1 1
       liftEffect $ newAntiDdos options
-      >>= \allClients ->
-        case allClients of
-          Left e -> fail $ "newAntiDdos failed: " <> show e
-          Right _ -> do
-            liftEffect $ isAllowedEff (RefBackend allClients) client1 now
-            -- >>= \
+        >>= \allClients ->
+          case allClients of
+            Left e -> fail $ "newAntiDdos failed: " <> show e
+            Right _ -> do
+              liftEffect $ isAllowedEff (RefBackend allClients) clientId1 now
+              -- >>= \
       (2 + 2) `shouldEqual` 4
 
     it "should prove that 2 + 2 equals 4" do
