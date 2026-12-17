@@ -5,11 +5,9 @@ import Prelude
 import Effect (Effect)
 import Effect.Now as Now
 import Data.DateTime.Instant (unInstant)
-import Data.Show (class Show)
-import Data.Eq (class Eq)
-import Data.Ord (class Ord)
-import Data.Int (ceil)
+import Data.Int (ceil, toNumber)
 import Data.Maybe (Maybe(..))
+import Data.Time.Duration (Seconds(..), Milliseconds(..))
 import Ip as Ip
 
 
@@ -27,16 +25,12 @@ class Default a where
   def :: a
 
 
-type Millisec = Number
-
-type Sec = Int
-
-
-millisecToSec :: Millisec -> Sec
-millisecToSec = ceil <<< (_ / 1000.0)
+millisecToSec :: Milliseconds -> Seconds
+millisecToSec (Milliseconds num)
+  = Seconds $ toNumber $ ceil $ num / 1000.0
 
 
-timeNow :: Effect Millisec
+timeNow :: Effect Milliseconds
 timeNow = do
   t <- Now.now
   pure $ unInstant t
@@ -69,4 +63,4 @@ clearnetClientId ip
 -- |When some HTTP request in rejected with HTTP 492, 503, the header 'Retry-After'
 -- |tells a client when it can retry, it is in seconds >= 0, see more:
 -- |https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After
-type RetryAfter = Sec
+type RetryAfter = Seconds  -- TODO switch to Data.Time.Duration (Seconds, Milliseconds, ...)

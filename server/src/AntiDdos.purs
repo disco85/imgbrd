@@ -61,9 +61,10 @@ import Common as Common
 import Control.Monad.Reader.Trans (ReaderT, ask, runReaderT)
 import Control.Monad.Reader.Class (class MonadAsk)
 import Control.Monad.Except (runExceptT, throwError)
+import Data.Time.Duration (Milliseconds(..))
 import Data.Either (Either)
 import Data.List as List
-import Data.Newtype (class Newtype)
+import Data.Newtype (class Newtype, over, wrap, unwrap)
 import Data.Map as Map
 import Data.Foldable as Foldable
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
@@ -99,7 +100,7 @@ type Options_ task_options =
     -- |Disable ANTI-DDoS module (all task call are allowed)
   , noRestrictions :: Boolean
     -- |The size of a window
-  , windowSize     :: Common.Millisec
+  , windowSize     :: Milliseconds
     -- |Common for all tasks maximum number of calls per task within a window,
     -- |or set it individually per task in `taskOptions`
   , tasksMaxCount  :: Maybe Int
@@ -118,7 +119,7 @@ instance Common.Default AntiDdosOptions where
     { maxClients: 256
     , maxTasks: 256
     , noRestrictions: false
-    , windowSize: 60_000.0
+    , windowSize: Milliseconds 60_000.0
     , tasksMaxCount: Just 65_535
     , taskOptions: []
     }
@@ -129,15 +130,16 @@ defaultAntiDdosOptionsWith
       -> Options_ (Array (Tuple TaskId WindowOptions)))
   -> AntiDdosOptions
 defaultAntiDdosOptionsWith modFn =
-  let (AntiDdosOptions options) = Common.def
-  in AntiDdosOptions $ modFn options
+  over AntiDdosOptions modFn $ Common.def
+  -- let (AntiDdosOptions options) = Common.def
+  -- in AntiDdosOptions $ modFn options
 
 -- |Time window: we count calls inside it, its size is limited (see `windowSize`).
 -- |After its outdate, it is removed. New clients/calls create a new window.
 data Window = Window
   {
     -- |When a window started
-    start :: Common.Millisec
+    start :: Milliseconds
     -- |The number of calls of some task inside this time window
   , count :: Int
   }
@@ -235,7 +237,7 @@ getEffectiveTaskOptions options taskId =
     r -> r
 
 
-mkTaskWindow :: Common.Millisec -> Window
+mkTaskWindow :: Milliseconds -> Window
 mkTaskWindow now = Window { start: now, count: 1 }
 
 -- |Unconditionally increment the calls number inside a window. The control of bounds
@@ -265,7 +267,7 @@ incrementClientTask clientId taskId =
 
 
 -- |Creates initial map: a window for some task, so a map with one entry: {task => window-started-now}
-mkClientWindows :: TaskId -> Common.Millisec -> ClientWindows
+mkClientWindows :: TaskId -> Milliseconds -> ClientWindows
 mkClientWindows taskId now
   = { windows: Map.singleton taskId $ mkTaskWindow now }
 
@@ -277,7 +279,7 @@ insertClientWindows
    . AntiDdosStorage m
   => Common.ClientId
   -> TaskId
-  -> Common.Millisec
+  -> Milliseconds
   -> m Unit
 insertClientWindows clientId taskId now =
   modifyAllClientWindows
@@ -291,7 +293,7 @@ insertTaskWindow
    . AntiDdosStorage m
   => Common.ClientId
   -> TaskId
-  -> Common.Millisec
+  -> Milliseconds
   -> m Unit
 insertTaskWindow clientId taskId now =
   modifyAllClientWindows (Map.update (Just <<< insertTask) clientId)
@@ -317,21 +319,21 @@ start :   : the end
   :task1  :
 -}
 remainsToWindow
-  :: Common.Millisec
-  -> Common.Millisec
-  -> Common.Millisec
-  -> Maybe Common.Millisec
+  :: Milliseconds
+  -> Milliseconds
+  -> Milliseconds
+  -> Maybe Milliseconds
 remainsToWindow windowSize windowStart now =
-  let d = windowStart + windowSize - now in
-  if d > 0.0 then Just d else Nothing
+  let d = (unwrap windowStart) + (unwrap windowSize) - (unwrap now) in
+  if d > 0.0 then Just $ wrap d else Nothing
 
 
 -- |The same as `remainsToWindow` but for all windows inside `ClientWindowsContainer`
 remainsToClientWindows
   :: ClientWindowsContainer
-  -> Common.Millisec
-  -> Common.Millisec
-  -> List.List Common.Millisec
+  -> Milliseconds
+  -> Milliseconds
+  -> List.List Milliseconds
 remainsToClientWindows clientWindowsContainer windowSize now =
   List.mapMaybe (\(Window w) -> remainsToWindow windowSize w.start now)
   $ Map.values clientWindowsContainer
@@ -356,9 +358,9 @@ I.e. the task that will outdate the last:
 -}
 remainsToLastTask
   :: ClientWindowsContainer
-  -> Common.Millisec
-  -> Common.Millisec
-  -> Maybe Common.Millisec
+  -> Milliseconds
+  -> Milliseconds
+  -> Maybe Milliseconds
 remainsToLastTask clientWindowsContainer windowSize now =
   let slowestWindow
         = Foldable.maximum
@@ -369,17 +371,17 @@ remainsToLastTask clientWindowsContainer windowSize now =
 -- |Calculates Retry-After when the number of clients exceeded
 calcRetryAfterWhenClientsExceeded
   :: AllClientWindowsContainer
-  -> Common.Millisec
-  -> Common.Millisec
+  -> Milliseconds
+  -> Milliseconds
   -> Common.RetryAfter
 calcRetryAfterWhenClientsExceeded allClientWindowsContainer windowSize now =
   let (allClientWindows :: List.List (Map.Map TaskId Window))
         = map (_.windows)
         $ Map.values allClientWindowsContainer
-      (remainsToLastTaskOfAllClients :: List.List Common.Millisec)
+      (remainsToLastTaskOfAllClients :: List.List Milliseconds)
         = List.catMaybes
         $ map (\cwc -> remainsToLastTask cwc windowSize now) allClientWindows
-      (mbRetryAfter :: Maybe Common.Millisec)
+      (mbRetryAfter :: Maybe Milliseconds)
         = Foldable.minimum remainsToLastTaskOfAllClients
   in
     Common.millisecToSec $ fromMaybe windowSize mbRetryAfter
@@ -404,9 +406,9 @@ I.e. the task that will outdate the last:
 -}
 remainsToEarliestTask
   :: ClientWindowsContainer
-  -> Common.Millisec
-  -> Common.Millisec
-  -> Maybe Common.Millisec
+  -> Milliseconds
+  -> Milliseconds
+  -> Maybe Milliseconds
 remainsToEarliestTask clientWindowsContainer windowSize now =
   let earliestWindow
         = Foldable.minimum
@@ -417,8 +419,8 @@ remainsToEarliestTask clientWindowsContainer windowSize now =
 -- |Calculates Retry-After when the number of tasks exceeded
 calcRetryAfterWhenTasksExceeded
   :: ClientWindowsContainer
-  -> Common.Millisec
-  -> Common.Millisec
+  -> Milliseconds
+  -> Milliseconds
   -> Common.RetryAfter
 calcRetryAfterWhenTasksExceeded clientWindowsContainer windowSize now =
   Common.millisecToSec
@@ -429,8 +431,8 @@ calcRetryAfterWhenTasksExceeded clientWindowsContainer windowSize now =
 -- |Calculates Retry-After when the number of task calls exceeded
 calcRetryAfterWhenTaskExceeded
   :: Window
-  -> Common.Millisec
-  -> Common.Millisec
+  -> Milliseconds
+  -> Milliseconds
   -> Common.RetryAfter
 calcRetryAfterWhenTaskExceeded (Window w) windowSize now =
   Common.millisecToSec
@@ -441,8 +443,8 @@ calcRetryAfterWhenTaskExceeded (Window w) windowSize now =
 -- |Removes outdated windows of tasks (aka `ClientWindows`), returns the new client windows (of tasks)
 removeOutdatedClientWindows
   :: ClientWindows
-  -> Common.Millisec
-  -> Common.Millisec
+  -> Milliseconds
+  -> Milliseconds
   -> Maybe ClientWindows
 removeOutdatedClientWindows client windowSize now =
   let clientWindows' = Map.mapMaybe removeOutdated client.windows
@@ -450,16 +452,17 @@ removeOutdatedClientWindows client windowSize now =
     if Map.isEmpty clientWindows' then Nothing
     else Just { windows: clientWindows' }
   where
-    removeOutdated (Window w)|now - w.start >= windowSize = Nothing
-                             |otherwise = Just $ Window w
+    removeOutdated (Window w)
+      |(unwrap now) - (unwrap w.start) >= (unwrap windowSize) = Nothing
+      |otherwise = Just $ Window w
 
 -- |Removes outdated widnows of tasks of all clients. It is effectful bcs it modifies
 -- |the reference in `AllClientWindows` (w/o to return something)
 removeOutdatedWindowsAndClients
   :: forall m
    . AntiDdosStorage m
-  => Common.Millisec
-  -> Common.Millisec
+  => Milliseconds
+  -> Milliseconds
   -> m Unit
 removeOutdatedWindowsAndClients windowSize now =
   modifyAllClientWindows (Map.mapMaybe removeOutdated)
@@ -511,7 +514,7 @@ newAntiDdos (AntiDdosOptions options) = runExceptT do
     $ throwError $ InvalidArgMaxClients "ANTI-DDoS maxClients must be > 0"
   unless (options.maxTasks > 0)
     $ throwError $ InvalidArgMaxTasks "ANTI-DDoS maxTasks must be > 0"
-  unless (options.windowSize > 0.0)
+  unless (unwrap options.windowSize > 0.0)
     $ throwError $ InvalidArgWindowSize "ANTI-DDoS windowSize must be > 0.0"
   unless (maybe true (_ >= 0) options.tasksMaxCount)
     $ throwError $ InvalidArgTasksMaxCount "ANTI-DDoS tasksMaxCount must be >= 0"
@@ -539,7 +542,7 @@ isAllowed
    . AntiDdosStorage m
   => Common.ClientId
   -> TaskId
-  -> Common.Millisec
+  -> Milliseconds
   -> m Decision
 isAllowed clientId taskId now = atomically do
   options <- readOptions
@@ -612,7 +615,7 @@ isAllowedEff
   :: AntiDdosBackend
   -> Common.ClientId
   -> TaskId
-  -> Common.Millisec
+  -> Milliseconds
   -> Effect Decision
 isAllowedEff backend clientId taskId now =
   case backend of
