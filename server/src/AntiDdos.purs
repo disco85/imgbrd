@@ -80,6 +80,8 @@ data TaskId
 
 derive instance Eq TaskId
 derive instance Ord TaskId
+instance Show TaskId where
+  show LinkPreviewTaskId = "LinkPreviewTaskId"
 
 
 -- |Parameters of the ANTI-DDoS module, the base one is a setup of task windows
@@ -485,6 +487,20 @@ data Decision
   -- |Too many clients: see `maxClients`
   | ClientsExceeded Common.RetryAfter
 
+derive instance Eq Decision
+
+instance Show Decision where
+  show Allowed = "Allowed"
+  show (TaskExceeded taskId retryAfter)
+    = "TaskExceeded " <> show taskId <> " " <> show retryAfter
+  show (TaskDisabled taskId)
+    = "TaskDisabled " <> show taskId
+  show (TasksExceeded clientId retryAfter)
+    = "TasksExceeded " <> show clientId <> " " <> show retryAfter
+  show (ClientsExceeded retryAfter)
+    = "ClientsExceeded " <> show retryAfter
+
+
 
 data Error
   = InvalidArgMaxClients String
@@ -492,6 +508,8 @@ data Error
   | InvalidArgWindowSize String
   | InvalidArgTasksMaxCount String
   | InvalidArgMaxCount String
+
+derive instance Eq Error
 
 instance Show Error where
   show (InvalidArgMaxClients s) = s

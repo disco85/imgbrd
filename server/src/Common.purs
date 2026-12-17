@@ -18,8 +18,8 @@ derive instance Eq IpPrivacy
 derive instance Ord IpPrivacy
 
 instance Show IpPrivacy where
-  show ClearIp = "Clearnet"
-  show TorIp = "TOR"
+  show ClearIp = "ClearIp"
+  show TorIp = "TorIp"
 
 class Default a where
   def :: a
@@ -40,6 +40,7 @@ timeNow = do
 newtype CookieClientId = CookieClientId String
 derive instance Eq CookieClientId
 derive instance Ord CookieClientId
+derive newtype instance Show CookieClientId
 
 
 -- |Common client id optionally used identifier for cookies and always the IP
