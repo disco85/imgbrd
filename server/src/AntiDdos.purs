@@ -42,6 +42,8 @@ module AntiDdos
   , Error(..)
   , Options
   , Options_
+  , AntiDdosOptions(..)
+  , defaultAntiDdosOptionsWith
   , Window
   , WindowOptions
   , AllClientWindowsContainer
@@ -59,29 +61,16 @@ import Common as Common
 import Control.Monad.Reader.Trans (ReaderT, ask, runReaderT)
 import Control.Monad.Reader.Class (class MonadAsk)
 import Control.Monad.Except (runExceptT, throwError)
--- import Control.Apply (class Apply)
--- import Control.Bind (class Bind)
--- import Control.Applicative (class Applicative)
 import Data.Either (Either)
 import Data.List as List
+import Data.Newtype (class Newtype)
 import Data.Map as Map
 import Data.Foldable as Foldable
--- import Data.Functor (class Functor)
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.Tuple (Tuple, snd)
 import Effect (Effect)
 import Effect.Class (liftEffect, class MonadEffect)
 import Effect.Ref as Ref
-
-
--- TODO 1: Extract Ref relared code in some way, so to be load-balancing ready
---         Maybe to a separate monad?
--- TODO 2: Maybe to change noRestrictions to be unconditionally "allowed"/"denied"/"follow std logic" ?
--- TODO 3: JSON instances (?) for options (they will be a part of config)
-
--- |Retry-After in seconds >= 0, see
--- |https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After
--- type RetryAfter = Common.Sec
 
 
 -- |Long running tasks
@@ -118,9 +107,30 @@ type Options_ task_options =
   , taskOptions    :: task_options
   }
 
-type AntiDdosOptions = Options_ (List.List (Tuple TaskId WindowOptions))
+newtype AntiDdosOptions
+  = AntiDdosOptions (Options_ (Array (Tuple TaskId WindowOptions)))
 type Options = Options_ (Map.Map TaskId WindowOptions)
 
+derive instance Newtype AntiDdosOptions _
+
+instance Common.Default AntiDdosOptions where
+  def = AntiDdosOptions
+    { maxClients: 256
+    , maxTasks: 256
+    , noRestrictions: false
+    , windowSize: 60_000.0
+    , tasksMaxCount: Just 65_535
+    , taskOptions: []
+    }
+
+-- |Allows to get default options with some function modifying them
+defaultAntiDdosOptionsWith
+  :: (Options_ (Array (Tuple TaskId WindowOptions))
+      -> Options_ (Array (Tuple TaskId WindowOptions)))
+  -> AntiDdosOptions
+defaultAntiDdosOptionsWith modFn =
+  let (AntiDdosOptions options) = Common.def
+  in AntiDdosOptions $ modFn options
 
 -- |Time window: we count calls inside it, its size is limited (see `windowSize`).
 -- |After its outdate, it is removed. New clients/calls create a new window.
@@ -480,6 +490,12 @@ data Error
   | InvalidArgTasksMaxCount String
   | InvalidArgMaxCount String
 
+instance Show Error where
+  show (InvalidArgMaxClients s) = s
+  show (InvalidArgMaxTasks s) = s
+  show (InvalidArgWindowSize s) = s
+  show (InvalidArgTasksMaxCount s) = s
+  show (InvalidArgMaxCount s) = s
 
 -- |ADT to support multiple backends (for 1 NodeJS, for load-balanced...)
 data AntiDdosBackend
@@ -490,7 +506,7 @@ data AntiDdosBackend
 
 -- |Creates main data for the ANTI-DDoS
 newAntiDdos :: AntiDdosOptions -> Effect (Either Error AllClientWindows)
-newAntiDdos options = runExceptT do
+newAntiDdos (AntiDdosOptions options) = runExceptT do
   unless (options.maxClients > 0)
     $ throwError $ InvalidArgMaxClients "ANTI-DDoS maxClients must be > 0"
   unless (options.maxTasks > 0)
@@ -516,8 +532,8 @@ runAntiDdosM env (AntiDdosM computation) =
   runReaderT computation env
 
 
--- |Main API call: checks if a client may execute some task now. The time moment `now`
--- |is needed to decide where we are inside windows, also - to calculate Retry-After
+-- |Checks if a client may execute some task now. The time moment `now` is needed
+-- |to decide where we are inside windows, also - to calculate Retry-After
 isAllowed
   :: forall m
    . AntiDdosStorage m
