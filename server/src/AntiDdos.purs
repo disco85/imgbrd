@@ -34,14 +34,17 @@ adding appropriate synchronization.
 module AntiDdos
   ( newAntiDdos
   , isAllowed
+  , isAllowedEff
+  , AntiDdosBackend(..)
   , AllClientWindows
-  , TaskId
-  , Window
-  , Decision
-  , AllClientWindowsContainer
+  , TaskId(..)
+  , Decision(..)
+  , Error(..)
   , Options
   , Options_
+  , Window
   , WindowOptions
+  , AllClientWindowsContainer
   , ClientWindows
   , ClientWindowsContainer
   , class AntiDdosStorage
@@ -470,21 +473,40 @@ data Decision
   | ClientsExceeded Common.RetryAfter
 
 
+data Error
+  = InvalidArgMaxClients String
+  | InvalidArgMaxTasks String
+  | InvalidArgWindowSize String
+  | InvalidArgTasksMaxCount String
+  | InvalidArgMaxCount String
+
+
+-- |ADT to support multiple backends (for 1 NodeJS, for load-balanced...)
+data AntiDdosBackend
+  = RefBackend AllClientWindows
+  -- | SqliteBacked SqliteConnection
+  -- | MemcachedBacked MemcachedConnection
+
+
 -- |Creates main data for the ANTI-DDoS
-newAntiDdos :: AntiDdosOptions -> Effect (Either String AllClientWindows)
+newAntiDdos :: AntiDdosOptions -> Effect (Either Error AllClientWindows)
 newAntiDdos options = runExceptT do
-  unless (options.maxClients > 0) $ throwError "ANTI-DDoS maxClients must be > 0"
-  unless (options.maxTasks > 0) $ throwError "ANTI-DDoS maxTasks must be > 0"
-  unless (options.windowSize > 0.0) $ throwError "ANTI-DDoS windowSize must be > 0.0"
+  unless (options.maxClients > 0)
+    $ throwError $ InvalidArgMaxClients "ANTI-DDoS maxClients must be > 0"
+  unless (options.maxTasks > 0)
+    $ throwError $ InvalidArgMaxTasks "ANTI-DDoS maxTasks must be > 0"
+  unless (options.windowSize > 0.0)
+    $ throwError $ InvalidArgWindowSize "ANTI-DDoS windowSize must be > 0.0"
   unless (maybe true (_ >= 0) options.tasksMaxCount)
-    $ throwError "ANTI-DDoS tasksMaxCount must be >= 0"
+    $ throwError $ InvalidArgTasksMaxCount "ANTI-DDoS tasksMaxCount must be >= 0"
   when (Foldable.any (\el -> (snd el).maxCount < 0) options.taskOptions)
-    $ throwError "ANTI-DDoS tasks maxCount must be >= 0"
+    $ throwError $ InvalidArgMaxCount "ANTI-DDoS tasks maxCount must be >= 0"
   let options' = options { taskOptions = Map.fromFoldable options.taskOptions }
   allClients <- liftEffect $ Ref.new Map.empty
   pure { windows: allClients, options: options' }
 
 
+-- |Runs the concrete implementation of `AntiDdosStorage` interface: for a type `AntiDdosM`
 runAntiDdosM
   :: forall a
    . AllClientWindows
@@ -568,3 +590,24 @@ isAllowed clientId taskId now = atomically do
                     -- can be called, increment counter...
                     incrementClientTask clientId taskId
                     pure Allowed
+
+
+isAllowedEff
+  :: AntiDdosBackend
+  -> Common.ClientId
+  -> TaskId
+  -> Common.Millisec
+  -> Effect Decision
+isAllowedEff backend clientId taskId now =
+  case backend of
+    RefBackend env -> runAntiDdosM env $ isAllowed clientId taskId now
+
+    -- SqliteBacked connection ->
+    --   runReaderT
+    --     (runSqliteAntiDdosM clientId taskId now)
+    --     connection
+
+    -- MemcachedBacked connection ->
+    --   runReaderT
+    --     (runMemcachedAntiDdosM clientId taskId now)
+    --     connection
