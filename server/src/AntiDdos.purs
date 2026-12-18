@@ -33,6 +33,7 @@ adding appropriate synchronization.
 
 module AntiDdos
   ( newAntiDdos
+  , newRefAntiDdos
   , isAllowed
   , isAllowedEff
   , AntiDdosBackend(..)
@@ -544,6 +545,12 @@ newAntiDdos (AntiDdosOptions options) = runExceptT do
   let options' = options { taskOptions = Map.fromFoldable options.taskOptions }
   allClients <- liftEffect $ Ref.new Map.empty
   pure { windows: allClients, options: options' }
+
+
+newRefAntiDdos :: AntiDdosOptions -> Effect (Either Error AntiDdosBackend)
+newRefAntiDdos antiDdosOptions = do
+  res <- newAntiDdos antiDdosOptions
+  pure $ map RefBackend res
 
 
 -- |Runs the concrete implementation of `MonadStorage` interface: for a type `AntiDdosM`

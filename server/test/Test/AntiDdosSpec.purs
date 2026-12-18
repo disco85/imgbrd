@@ -15,17 +15,17 @@ import Ip as Ip
 spec :: Spec Unit
 spec = do
   describe "AntiDdos tests" do
-    it "XXX" $ liftEffect do
+    it "Simplest AntiDdos call" $ liftEffect do
       let
         options = defaultAntiDdosOptionsWith \o -> o { maxClients=2, maxTasks=2 }
         clientId1 = clearnetClientId $ Ip.fromByte4 $ Ip.Byte4 192 168 1 1
-      eitherAllClients <- newAntiDdos options
-      case eitherAllClients of
+      eitherRefAllClients <- newRefAntiDdos options
+      case eitherRefAllClients of
         Left e -> fail $ "newAntiDdos failed: " <> show e
-        Right allClients -> do
+        Right refAllClients -> do
           decision <-
             isAllowedEff
-              (RefBackend allClients)
+              refAllClients
               clientId1
               LinkPreviewTaskId
           decision `shouldEqual` Allowed
