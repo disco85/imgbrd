@@ -36,6 +36,10 @@ timeNow = do
   pure $ unInstant t
 
 
+class Monad m <= MonadClock m where
+  getCurrentTime :: m Milliseconds
+
+
 -- |Encrypted client id saved in cookies
 newtype CookieClientId = CookieClientId String
 derive instance Eq CookieClientId

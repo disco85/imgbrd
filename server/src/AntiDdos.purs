@@ -49,7 +49,7 @@ module AntiDdos
   , AllClientWindowsContainer
   , ClientWindows
   , ClientWindowsContainer
-  , class AntiDdosStorage
+  , class MonadStorage
   , readAllClientWindows
   , readOptions
   , modifyAllClientWindows
@@ -133,8 +133,7 @@ defaultAntiDdosOptionsWith
   -> AntiDdosOptions
 defaultAntiDdosOptionsWith modFn =
   over AntiDdosOptions modFn $ Common.def
-  -- let (AntiDdosOptions options) = Common.def
-  -- in AntiDdosOptions $ modFn options
+
 
 -- |Time window: we count calls inside it, its size is limited (see `windowSize`).
 -- |After its outdate, it is removed. New clients/calls create a new window.
@@ -169,12 +168,12 @@ type AllClientWindows =
 -- |Abstracting away from a concrete `Ref.Ref` type so the ANTI-DDoS algorithm can be used
 -- |with other storages of task windows of all clients and their options: for load-balanced
 -- |architecture it can be some memory stored cache, Redis, etc. In this case I have create
--- |a new type instead `AntiDdosM` and to implement for it this - `AntiDdosStorage` interface.
+-- |a new type instead `AntiDdosM` and to implement for it this - `MonadStorage` interface.
 -- |Sure, this interface could be with finer granulation - not to read data about all clients
 -- |and tasks but tbh I don't expect this data to be small - but its modification will need
 -- |to be atomic (transaction like, so to avoid race with a modification the same gotten data
 -- |by different nodes/processes)
-class Monad m <= AntiDdosStorage m where
+class Monad m <= MonadStorage m where
   readAllClientWindows   :: m AllClientWindowsContainer
   readOptions            :: m Options
   modifyAllClientWindows :: (AllClientWindowsContainer -> AllClientWindowsContainer) -> m Unit
@@ -182,7 +181,7 @@ class Monad m <= AntiDdosStorage m where
   -- |individual reads and writes are atomic (transaction or atomic server-side operation)
   atomically             :: forall a. m a -> m a
 
--- |My concrete type for `AntiDdosStorage` monad
+-- |My concrete type for `MonadStorage` monad
 newtype AntiDdosM res = AntiDdosM (ReaderT AllClientWindows Effect res)
 
 -- Instances of classes required to be written so to treat `AntiDdosM` as a Monad:
@@ -194,8 +193,8 @@ derive newtype instance MonadAsk AllClientWindows AntiDdosM
 derive newtype instance MonadEffect AntiDdosM
 derive newtype instance Monad AntiDdosM
 
--- |Implementation of `AntiDdosStorage` interface for `AntiDdosM` type
-instance AntiDdosStorage AntiDdosM where
+-- |Implementation of `MonadStorage` interface for `AntiDdosM` type
+instance MonadStorage AntiDdosM where
   readAllClientWindows = do
     allClients <- ask
     liftEffect $ Ref.read allClients.windows
@@ -210,9 +209,13 @@ instance AntiDdosStorage AntiDdosM where
 
   -- |for `Ref` based implementation we assume NodeJS serves a handler
   -- |in a single-thread loop (Effect monad!) so handlers are not
-  -- |interleaved/overlapped. But other `AntiDdosStorage` implementations
+  -- |interleaved/overlapped. But other `MonadStorage` implementations
   -- |have to provide real atomicity!
   atomically computation = computation
+
+
+instance Common.MonadClock AntiDdosM where
+  getCurrentTime = liftEffect Common.timeNow
 
 
 getClientsNumber :: AllClientWindowsContainer -> Int
@@ -251,7 +254,7 @@ incrementTaskCalls (Window w) = Window $ w { count = w.count + 1 }
 -- |Sure the counter is incremented for a particular client and a task
 incrementClientTask
   :: forall m
-   . AntiDdosStorage m
+   . MonadStorage m
   => Common.ClientId
   -> TaskId
   -> m Unit
@@ -278,7 +281,7 @@ mkClientWindows taskId now
 -- |`mkClientWindows` but really inserts it in the all windows common container
 insertClientWindows
   :: forall m
-   . AntiDdosStorage m
+   . MonadStorage m
   => Common.ClientId
   -> TaskId
   -> Milliseconds
@@ -292,7 +295,7 @@ insertClientWindows clientId taskId now =
 -- |then replaces it. But if no such client, then no effect
 insertTaskWindow
   :: forall m
-   . AntiDdosStorage m
+   . MonadStorage m
   => Common.ClientId
   -> TaskId
   -> Milliseconds
@@ -462,7 +465,7 @@ removeOutdatedClientWindows client windowSize now =
 -- |the reference in `AllClientWindows` (w/o to return something)
 removeOutdatedWindowsAndClients
   :: forall m
-   . AntiDdosStorage m
+   . MonadStorage m
   => Milliseconds
   -> Milliseconds
   -> m Unit
@@ -543,7 +546,7 @@ newAntiDdos (AntiDdosOptions options) = runExceptT do
   pure { windows: allClients, options: options' }
 
 
--- |Runs the concrete implementation of `AntiDdosStorage` interface: for a type `AntiDdosM`
+-- |Runs the concrete implementation of `MonadStorage` interface: for a type `AntiDdosM`
 runAntiDdosM
   :: forall a
    . AllClientWindows
@@ -557,12 +560,13 @@ runAntiDdosM env (AntiDdosM computation) =
 -- |to decide where we are inside windows, also - to calculate Retry-After
 isAllowed
   :: forall m
-   . AntiDdosStorage m
+   . MonadStorage m
+  => Common.MonadClock m
   => Common.ClientId
   -> TaskId
-  -> Milliseconds
   -> m Decision
-isAllowed clientId taskId now = atomically do
+isAllowed clientId taskId = atomically do
+  now <- Common.getCurrentTime
   options <- readOptions
   if options.noRestrictions then pure Allowed
   else do
@@ -633,11 +637,10 @@ isAllowedEff
   :: AntiDdosBackend
   -> Common.ClientId
   -> TaskId
-  -> Milliseconds
   -> Effect Decision
-isAllowedEff backend clientId taskId now =
+isAllowedEff backend clientId taskId =
   case backend of
-    RefBackend env -> runAntiDdosM env $ isAllowed clientId taskId now
+    RefBackend env -> runAntiDdosM env $ isAllowed clientId taskId
 
     -- SqliteBacked connection ->
     --   runReaderT
