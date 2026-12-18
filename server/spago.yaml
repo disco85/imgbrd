@@ -5,8 +5,9 @@ package:
     - console
     - effect
     - httpurple
-    - prelude
     - node-sqlite
+    - pathy
+    - prelude
     - simple-json
   test:
     main: Test.Main

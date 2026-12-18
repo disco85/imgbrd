@@ -10,6 +10,7 @@
             "effect",
             "httpurple",
             "node-sqlite",
+            "pathy",
             "prelude",
             "simple-json"
           ]
@@ -1688,6 +1689,29 @@
       "version": "4.0.1",
       "integrity": "sha256-3dTok9eSKSelG5Ha5k7rorwFAIFbSYHkmDXbGXGP5eM=",
       "dependencies": []
+    },
+    "pathy": {
+      "type": "registry",
+      "version": "9.0.0",
+      "integrity": "sha256-ZXlq0BlPFT3hefvO7iJ8PLFGOM5LooHamnhtSh/4ljc=",
+      "dependencies": [
+        "arrays",
+        "either",
+        "foldable-traversable",
+        "gen",
+        "identity",
+        "lists",
+        "maybe",
+        "newtype",
+        "nonempty",
+        "partial",
+        "prelude",
+        "strings",
+        "tailrec",
+        "tuples",
+        "typelevel-prelude",
+        "unsafe-coerce"
+      ]
     },
     "pipes": {
       "type": "registry",

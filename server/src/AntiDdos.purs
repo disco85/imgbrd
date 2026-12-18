@@ -41,10 +41,10 @@ module AntiDdos
   , TaskId(..)
   , Decision(..)
   , Error(..)
-  , Options
-  , Options_
-  , AntiDdosOptions(..)
-  , defaultAntiDdosOptionsWith
+  , Options(..)
+  , OptionsRecord'(..)
+  , OptionsRecord(..)
+  , defaultOptionsWith
   , Window
   , WindowOptions
   , AllClientWindowsContainer
@@ -69,7 +69,8 @@ import Data.Newtype (class Newtype, over, wrap, unwrap)
 import Data.Map as Map
 import Data.Foldable as Foldable
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
-import Data.Tuple (Tuple, snd)
+import Foreign as Foreign
+import Simple.JSON as JSON
 import Effect (Effect)
 import Effect.Class (liftEffect, class MonadEffect)
 import Effect.Ref as Ref
@@ -94,7 +95,7 @@ type WindowOptions =
 
 
 -- |All parameters for ANTI-DDoS module
-type Options_ task_options =
+type OptionsRecord' milliseconds taskOptions =
   {
     -- |Max number of Web-clients
     maxClients     :: Int
@@ -103,37 +104,65 @@ type Options_ task_options =
     -- |Disable ANTI-DDoS module (all task call are allowed)
   , noRestrictions :: Boolean
     -- |The size of a window
-  , windowSize     :: Milliseconds
+  , windowSize     :: milliseconds -- Milliseconds
     -- |Common for all tasks maximum number of calls per task within a window,
     -- |or set it individually per task in `taskOptions`
   , tasksMaxCount  :: Maybe Int
     -- |Individual options per a task
-  , taskOptions    :: task_options
+  , taskOptions    :: taskOptions -- Map.Map TaskId WindowOptions
   }
+type OptionsRecord
+  = OptionsRecord' Milliseconds (Map.Map TaskId WindowOptions)
+type JsonOptionsRecord
+  = OptionsRecord' Number (Common.JsonMap TaskId WindowOptions)
 
-newtype AntiDdosOptions
-  = AntiDdosOptions (Options_ (Array (Tuple TaskId WindowOptions)))
-type Options = Options_ (Map.Map TaskId WindowOptions)
+newtype Options = Options OptionsRecord
 
-derive instance Newtype AntiDdosOptions _
+derive instance Newtype Options _
 
-instance Common.Default AntiDdosOptions where
-  def = AntiDdosOptions
+instance JSON.ReadForeign TaskId where
+  readImpl f = do
+    s <- Foreign.readString f
+    case s of
+      "LinkPreviewTaskId" -> pure LinkPreviewTaskId
+      _ -> Foreign.fail
+           $ Foreign.TypeMismatch "TaskId"
+           $ "Unknown TaskId: " <> s
+
+instance JSON.WriteForeign TaskId where
+  writeImpl = case _ of
+    LinkPreviewTaskId -> Foreign.unsafeToForeign "LinkPreviewTaskId"
+
+instance JSON.WriteForeign Options where
+  writeImpl (Options o) =
+    JSON.writeImpl
+      ( o { windowSize = unwrap o.windowSize -- Milliseconds->Number
+          , taskOptions = Common.ct o.taskOptions
+          } :: JsonOptionsRecord
+      )
+
+instance JSON.ReadForeign Options where
+  readImpl f = do
+    (o :: JsonOptionsRecord) <- JSON.readImpl f
+    let r = o { windowSize = Milliseconds o.windowSize
+              , taskOptions = Common.ct o.taskOptions
+              }
+    pure $ Options r
+
+instance Common.Default Options where
+  def = Options
     { maxClients: 256
     , maxTasks: 256
     , noRestrictions: false
     , windowSize: Milliseconds 60_000.0
     , tasksMaxCount: Just 65_535
-    , taskOptions: []
+    , taskOptions: Map.empty
     }
 
 -- |Allows to get default options with some function modifying them
-defaultAntiDdosOptionsWith
-  :: (Options_ (Array (Tuple TaskId WindowOptions))
-      -> Options_ (Array (Tuple TaskId WindowOptions)))
-  -> AntiDdosOptions
-defaultAntiDdosOptionsWith modFn =
-  over AntiDdosOptions modFn $ Common.def
+defaultOptionsWith :: (OptionsRecord -> OptionsRecord) -> Options
+defaultOptionsWith modFn =
+  over Options modFn $ Common.def
 
 
 -- |Time window: we count calls inside it, its size is limited (see `windowSize`).
@@ -234,7 +263,7 @@ getTaskWindow = Map.lookup
 -- |Builds `WindowOptions` for the task if they were configured. Else tries to build
 -- |them from default common values if they were passed
 getEffectiveTaskOptions :: Options -> TaskId -> Maybe WindowOptions
-getEffectiveTaskOptions options taskId =
+getEffectiveTaskOptions (Options options) taskId =
   case Map.lookup taskId options.taskOptions of
     Nothing ->
       map
@@ -530,8 +559,8 @@ data AntiDdosBackend
 
 
 -- |Creates main data for the ANTI-DDoS
-newAntiDdos :: AntiDdosOptions -> Effect (Either Error AllClientWindows)
-newAntiDdos (AntiDdosOptions options) = runExceptT do
+newAntiDdos :: Options -> Effect (Either Error AllClientWindows)
+newAntiDdos (Options options) = runExceptT do
   unless (options.maxClients > 0)
     $ throwError $ InvalidArgMaxClients "ANTI-DDoS maxClients must be > 0"
   unless (options.maxTasks > 0)
@@ -540,16 +569,16 @@ newAntiDdos (AntiDdosOptions options) = runExceptT do
     $ throwError $ InvalidArgWindowSize "ANTI-DDoS windowSize must be > 0.0"
   unless (maybe true (_ >= 0) options.tasksMaxCount)
     $ throwError $ InvalidArgTasksMaxCount "ANTI-DDoS tasksMaxCount must be >= 0"
-  when (Foldable.any (\el -> (snd el).maxCount < 0) options.taskOptions)
+  when (Foldable.any (\el -> el.maxCount < 0) options.taskOptions)
     $ throwError $ InvalidArgMaxCount "ANTI-DDoS tasks maxCount must be >= 0"
-  let options' = options { taskOptions = Map.fromFoldable options.taskOptions }
+  -- let options' = options { taskOptions = Map.fromFoldable options.taskOptions }
   allClients <- liftEffect $ Ref.new Map.empty
-  pure { windows: allClients, options: options' }
+  pure { windows: allClients, options: Options options }
 
 
-newRefAntiDdos :: AntiDdosOptions -> Effect (Either Error AntiDdosBackend)
-newRefAntiDdos antiDdosOptions = do
-  res <- newAntiDdos antiDdosOptions
+newRefAntiDdos :: Options -> Effect (Either Error AntiDdosBackend)
+newRefAntiDdos options = do
+  res <- newAntiDdos options
   pure $ map RefBackend res
 
 
@@ -574,11 +603,11 @@ isAllowed
   -> m Decision
 isAllowed clientId taskId = atomically do
   now <- Common.getCurrentTime
-  options <- readOptions
-  if options.noRestrictions then pure Allowed
+  options@(Options optionsRecord) <- readOptions
+  if optionsRecord.noRestrictions then pure Allowed
   else do
     -- remove outdated windows and clients if they have not tasks more...
-    removeOutdatedWindowsAndClients options.windowSize now
+    removeOutdatedWindowsAndClients optionsRecord.windowSize now
     -- look for options for such task...
     case getEffectiveTaskOptions options taskId of
       Nothing ->
@@ -595,11 +624,11 @@ isAllowed clientId taskId = atomically do
           case getClientWindows clientId allClientWindowsContainer of
             Nothing ->
               -- no such client...
-              if getClientsNumber allClientWindowsContainer >= options.maxClients then do
+              if getClientsNumber allClientWindowsContainer >= optionsRecord.maxClients then do
                 -- no such client and no room to add it...
                 let retryAfter = calcRetryAfterWhenClientsExceeded
                                    allClientWindowsContainer
-                                   options.windowSize
+                                   optionsRecord.windowSize
                                    now
                 pure $ ClientsExceeded retryAfter
               else do
@@ -612,12 +641,12 @@ isAllowed clientId taskId = atomically do
               case getTaskWindow taskId clientWindowsContainer of
                 Nothing ->
                   -- no such task before called...
-                  if getTasksNumber clientWindowsContainer >= options.maxTasks then do
+                  if getTasksNumber clientWindowsContainer >= optionsRecord.maxTasks then do
                     -- no such task and no room to add it...
                     let retryAfter
                           = calcRetryAfterWhenTasksExceeded
                               clientWindowsContainer
-                              options.windowSize
+                              optionsRecord.windowSize
                               now
                     pure $ TasksExceeded clientId retryAfter
                   else do
@@ -631,7 +660,7 @@ isAllowed clientId taskId = atomically do
                     let retryAfter
                           = calcRetryAfterWhenTaskExceeded
                               taskWindow
-                              options.windowSize
+                              optionsRecord.windowSize
                               now
                     pure $ TaskExceeded taskId retryAfter
                   else do
