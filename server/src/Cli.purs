@@ -20,7 +20,6 @@ type GlobalOptions =
 -- |Command-specific options
 data Command
   = Init { name :: String }
-  -- | Build { release :: Boolean }
   | Run { port :: Int }
 
 
@@ -54,7 +53,7 @@ globalOptionsParser =
 -- |Init command
 initParser :: O.Parser Command
 initParser =
-  (\name -> Init { name: name })
+  Init <<< { name: _ } -- same: (\name -> Init { name: name })
     <$> O.strOption
           (O.long "name"
         <> O.short 'n'
@@ -62,19 +61,11 @@ initParser =
         <> O.help "Project name"
           )
 
--- |Build command
--- buildParser :: O.Parser Command
--- buildParser =
---   (\release -> Build { release: release })
---     <$> O.switch
---         ( O.long "release"
---        <> O.help "Build in release mode"
---         )
 
 -- |Run command
 runParser :: O.Parser Command
 runParser =
-  (\port -> Run { port: port })
+  Run <<< { port: _ }
     <$> O.option O.int
           (O.long "port"
         <> O.short 'p'
@@ -92,10 +83,6 @@ commandParser =
      (O.info initParser
         (O.progDesc "Initialize a project")
      )
-   -- <> O.command "build"
-   --      ( O.info buildParser
-   --          (O.progDesc "Build the project")
-   --      )
 <> O.command "run"
      (O.info runParser
         (O.progDesc "Run the application")
