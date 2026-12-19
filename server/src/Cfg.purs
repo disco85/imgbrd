@@ -2,6 +2,7 @@ module Cfg
   ( Cfg(..)
   , readCfg
   , Error(..)
+  , CfgPath
   ) where
 
 import Prelude
@@ -25,6 +26,10 @@ data Error
   | DecodeError String
 
 
+-- |Path to cfg file
+type CfgPath = SandboxedPath Abs File
+
+
 newtype Cfg = Cfg
   {
     antiDdos :: AntiDdos.Options
@@ -35,7 +40,7 @@ derive newtype instance JSON.ReadForeign Cfg
 derive newtype instance JSON.WriteForeign Cfg
 
 
-readCfg :: SandboxedPath Abs File -> ExceptT Error Aff Cfg
+readCfg :: CfgPath -> ExceptT Error Aff Cfg
 readCfg cfgFilePath = do
   readResult <- lift
     $ try
