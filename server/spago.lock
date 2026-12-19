@@ -11,6 +11,7 @@
             "httpurple",
             "node-os",
             "node-sqlite",
+            "optparse",
             "pathy",
             "prelude",
             "simple-json"
