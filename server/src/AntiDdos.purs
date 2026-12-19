@@ -118,6 +118,7 @@ type JsonOptionsRecord
 
 newtype Options = Options OptionsRecord
 
+derive newtype instance Show Options
 derive instance Newtype Options _
 
 instance JSON.ReadForeign TaskId where

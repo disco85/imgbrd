@@ -9,6 +9,7 @@
             "console",
             "effect",
             "httpurple",
+            "node-os",
             "node-sqlite",
             "pathy",
             "prelude",
@@ -1438,6 +1439,30 @@
         "node-streams",
         "nullable",
         "partial",
+        "prelude",
+        "unsafe-coerce"
+      ]
+    },
+    "node-os": {
+      "type": "registry",
+      "version": "5.1.1",
+      "integrity": "sha256-eBuCKDwwDDaDsUMzMPTEQuFQ4u/LCFXbop3r66P/37k=",
+      "dependencies": [
+        "arrays",
+        "bifunctors",
+        "control",
+        "datetime",
+        "effect",
+        "either",
+        "exceptions",
+        "foreign",
+        "foreign-object",
+        "functions",
+        "maybe",
+        "node-buffer",
+        "nullable",
+        "partial",
+        "posix-types",
         "prelude",
         "unsafe-coerce"
       ]

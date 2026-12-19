@@ -5,6 +5,7 @@ package:
     - console
     - effect
     - httpurple
+    - node-os
     - node-sqlite
     - pathy
     - prelude
