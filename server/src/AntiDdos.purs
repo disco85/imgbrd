@@ -59,6 +59,7 @@ module AntiDdos
 
 import Prelude
 import Common as Common
+import Conv as Conv
 import Control.Monad.Reader.Trans (ReaderT, ask, runReaderT)
 import Control.Monad.Reader.Class (class MonadAsk)
 import Control.Monad.Except (runExceptT, throwError)
@@ -138,7 +139,7 @@ instance JSON.WriteForeign Options where
   writeImpl (Options o) =
     JSON.writeImpl
       ( o { windowSize = unwrap o.windowSize -- Milliseconds->Number
-          , taskOptions = Common.ct o.taskOptions
+          , taskOptions = Conv.conv o.taskOptions
           } :: JsonOptionsRecord
       )
 
@@ -146,7 +147,7 @@ instance JSON.ReadForeign Options where
   readImpl f = do
     (o :: JsonOptionsRecord) <- JSON.readImpl f
     let r = o { windowSize = Milliseconds o.windowSize
-              , taskOptions = Common.ct o.taskOptions
+              , taskOptions = Conv.conv o.taskOptions
               }
     pure $ Options r
 

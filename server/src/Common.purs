@@ -18,19 +18,9 @@ import Pathy (SandboxedPath)
 import Node.Process as Process
 import Node.Platform as Platform
 import Simple.JSON as JSON
+import Conv as Conv
 import Ip as Ip
 
-
--- TODO move it to separate module. Common - to Utils.Common
--- |Creates `b` from same (similar, the same) `a` but with a different structure
--- |(more, lesser detailed, oher representation, etc)
-class ConvertibleThings a b where
-  convertThing :: a -> b
-
-
--- |Short alias
-ct :: forall a b. ConvertibleThings a b => a -> b
-ct = convertThing
 
 
 data IpPrivacy
@@ -110,49 +100,15 @@ derive newtype instance
   , JSON.WriteForeign v
   ) => JSON.WriteForeign (JsonMap k v)
 
-instance Ord k => ConvertibleThings (JsonMap k v) (Map.Map k v) where
-  convertThing (JsonMap jsonMap) = Map.fromFoldable
+instance Ord k => Conv.Conv (JsonMap k v) (Map.Map k v) where
+  conv (JsonMap jsonMap) = Map.fromFoldable
     $ map (\entry -> Tuple entry.key entry.value) jsonMap
 
-instance ConvertibleThings (Map.Map k v) (JsonMap k v) where
-  convertThing m
+instance Conv.Conv (Map.Map k v) (JsonMap k v) where
+  conv m
     = JsonMap
     $ map (\(Tuple k v) -> {key: k, value: v})
     $ Map.toUnfoldable m
-
--- instance readForeignMap ::
---   ( Ord k
---   , JSON.ReadForeign k
---   , JSON.ReadForeign v
---   ) => JSON.ReadForeign (Map.Map k v) where
-
---   readImpl f = do
---     jsonMap <- JSON.readImpl f
---     pure $ convertThing jsonMap
-
--- instance writeForeignMap ::
---   ( JSON.WriteForeign k
---   , JSON.WriteForeign v
---   ) => JSON.WriteForeign (Map.Map k v) where
-
---   writeImpl = JSON.writeImpl <<< convertThing
-
--- instance readForeignJsonMap ::
---   ( Ord k
---   , JSON.ReadForeign k
---   , JSON.ReadForeign v
---   ) => JSON.ReadForeign (JsonMap k v) where
-
---   readImpl foreignValue = do
---     (entries :: Array (JsonMapEntry k v)) <-
---       JSON.readImpl foreignValue
---     pure $ ct entries
-
--- instance writeForeignJsonMap ::
---   (JSON.WriteForeign k, JSON.WriteForeign v)
---    => JSON.WriteForeign (JsonMap k v) where
-
---   writeImpl (JsonMap m) = JSON.writeImpl $ ct m
 
 
 newtype JsonMilliseconds = JsonMilliseconds Milliseconds -- TODO it!!

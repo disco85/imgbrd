@@ -11,12 +11,15 @@ module Cli
 
 import Prelude
 
-import Data.Maybe (Maybe, optional)
+import Data.Int as Int
+import Data.Maybe (Maybe(..), optional, maybe)
+import Data.Either (Either(..))
 -- import Data.Semigroup ((<>))
 import Effect (Effect)
 -- import Effect.Console (log)
 import Options.Applicative as O
 import Const as Const
+import Net as Net
 
 
 
@@ -30,7 +33,7 @@ type GlobalOptions =
 -- |Command-specific options
 data Command
   = Init { name :: String }
-  | Run { port :: Int }
+  | Run { port :: Net.Port }
 
 
 -- |Complete application options
@@ -72,16 +75,21 @@ initP =
         <> O.help "Project name"
           )
 
+portReader :: O.ReadM Net.Port
+portReader = O.eitherReader \s -> do
+  n <- maybe (Left $ "String cannot be used as a port: " <> s) Right $ Int.fromString s
+  Net.mkPort n
+
 
 -- |Run command
 runP :: O.Parser Command
 runP =
   Run <<< { port: _ }
-    <$> O.option O.int
+    <$> O.option portReader
           (O.long "port"
         <> O.short 'p'
         <> O.metavar "PORT"
-        <> O.value 3000
+        <> O.value Const.defaultWebPort
         <> O.showDefault
         <> O.help "Server port"
           )
