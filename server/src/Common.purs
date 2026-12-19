@@ -12,6 +12,11 @@ import Data.Map as Map
 import Data.Tuple (Tuple(..))
 import Data.Time.Duration (Seconds(..), Milliseconds(..))
 -- import Data.Ord as Ord
+import Pathy.Printer as Printer
+import Pathy.Phantom as PathyPhantom
+import Pathy (SandboxedPath)
+import Node.Process as Process
+import Node.Platform as Platform
 import Simple.JSON as JSON
 import Ip as Ip
 
@@ -162,3 +167,18 @@ instance writeForeignJsonMilliseconds ::
   JSON.WriteForeign JsonMilliseconds where
   writeImpl (JsonMilliseconds (Milliseconds n)) =
     Foreign.unsafeToForeign n
+
+
+pathPrinter :: Printer.Printer
+pathPrinter = do
+  case Process.platform of
+    Just Platform.Win32 -> Printer.windowsPrinter
+    _ -> Printer.posixPrinter
+
+showPath
+  :: forall a b
+  .  PathyPhantom.IsRelOrAbs a
+  => PathyPhantom.IsDirOrFile b
+  => SandboxedPath a b
+  -> String
+showPath = Printer.printPath pathPrinter
