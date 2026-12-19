@@ -16,6 +16,7 @@ import Data.Maybe (Maybe, optional)
 import Effect (Effect)
 -- import Effect.Console (log)
 import Options.Applicative as O
+import Const as Const
 
 
 
@@ -116,8 +117,8 @@ parserInfo =
   O.info
     (optionsP O.<**> O.helper)
     (O.fullDesc
-  <> O.progDesc "My PureScript application"
-  <> O.header "myapp - example CLI application"
+  <> O.progDesc Const.appName
+  <> O.header "Puretisan - simple Purescript imageboard"
     )
 
 
