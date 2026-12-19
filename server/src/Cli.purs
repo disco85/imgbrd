@@ -1,11 +1,19 @@
-module Cli where
+{- |Command line parsing, use `runCli` to get CLI `Options`
+-}
+
+module Cli
+  ( Options(..)
+  , GlobalOptions(..)
+  , Command(..)
+  , runCli
+  ) where
 
 
 import Prelude
 
 import Data.Maybe (Maybe, optional)
 -- import Data.Semigroup ((<>))
--- import Effect (Effect)
+import Effect (Effect)
 -- import Effect.Console (log)
 import Options.Applicative as O
 
@@ -16,6 +24,7 @@ type GlobalOptions =
   { config :: Maybe String
   , verbose :: Boolean
   }
+
 
 -- |Command-specific options
 data Command
@@ -29,9 +38,10 @@ type Options =
   , command :: Command
   }
 
+
 -- |Global options parser
-globalOptionsParser :: O.Parser GlobalOptions
-globalOptionsParser =
+globalOptionsP :: O.Parser GlobalOptions
+globalOptionsP =
   { config: _
   , verbose: _
   }
@@ -51,8 +61,8 @@ globalOptionsParser =
 
 
 -- |Init command
-initParser :: O.Parser Command
-initParser =
+initP :: O.Parser Command
+initP =
   Init <<< { name: _ } -- same: (\name -> Init { name: name })
     <$> O.strOption
           (O.long "name"
@@ -63,8 +73,8 @@ initParser =
 
 
 -- |Run command
-runParser :: O.Parser Command
-runParser =
+runP :: O.Parser Command
+runP =
   Run <<< { port: _ }
     <$> O.option O.int
           (O.long "port"
@@ -76,39 +86,44 @@ runParser =
           )
 
 -- |Subcommands
-commandParser :: O.Parser Command
-commandParser =
+commandP :: O.Parser Command
+commandP =
   O.hsubparser
   (O.command "init"
-     (O.info initParser
+     (O.info initP
         (O.progDesc "Initialize a project")
      )
 <> O.command "run"
-     (O.info runParser
+     (O.info runP
         (O.progDesc "Run the application")
      )
   )
 
 
 -- |Combine global options and subcommands
-optionsParser :: O.Parser Options
-optionsParser =
+optionsP :: O.Parser Options
+optionsP =
   { global: _
   , command: _
   }
-  <$> globalOptionsParser
-  <*> commandParser
+  <$> globalOptionsP
+  <*> commandP
 
 
 -- |Top-level parser description
 parserInfo :: O.ParserInfo Options
 parserInfo =
   O.info
-    (optionsParser O.<**> O.helper)
+    (optionsP O.<**> O.helper)
     (O.fullDesc
   <> O.progDesc "My PureScript application"
   <> O.header "myapp - example CLI application"
     )
+
+
+runCli :: Effect Options
+runCli = O.execParser parserInfo
+
 
 -- Application logic
 
