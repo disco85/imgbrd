@@ -131,6 +131,7 @@ pathPrinter = do
     Just Platform.Win32 -> Printer.windowsPrinter
     _ -> Printer.posixPrinter
 
+
 showPath
   :: forall a b
   .  PathyPhantom.IsRelOrAbs a

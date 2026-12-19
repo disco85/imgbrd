@@ -11,12 +11,16 @@ module Cli
 
 import Prelude
 
+import Control.Alt ((<|>))
 import Data.Int as Int
 import Data.Maybe (Maybe(..), optional, maybe)
 import Data.Either (Either(..))
 -- import Data.Semigroup ((<>))
 import Effect (Effect)
 -- import Effect.Console (log)
+import Pathy (AnyDir)
+import Pathy.Parser (parseAbsDir, parseRelDir)
+import Pathy.Parser as PathyParser
 import Options.Applicative as O
 import Const as Const
 import Net as Net
@@ -32,7 +36,7 @@ type GlobalOptions =
 
 -- |Command-specific options
 data Command
-  = Init { name :: String }
+  = Init { initInDir :: AnyDir }
   | Run { port :: Net.Port }
 
 
@@ -64,15 +68,25 @@ globalOptionsP =
         )
 
 
+anyDirReader :: O.ReadM AnyDir
+anyDirReader = O.eitherReader \s -> do
+  let r =     Left <$> parseAbsDir PathyParser.posixParser s
+          <|> Right <$> parseRelDir PathyParser.posixParser s
+  case r of
+    Just p -> pure p
+    Nothing ->
+      Left $ "String cannot be used as a relative/absolute directory: " <> s
+
+
 -- |Init command
 initP :: O.Parser Command
 initP =
-  Init <<< { name: _ } -- same: (\name -> Init { name: name })
-    <$> O.strOption
-          (O.long "name"
-        <> O.short 'n'
-        <> O.metavar "NAME"
-        <> O.help "Project name"
+  Init <<< { initInDir: _ } -- same: (\s -> Init { initInDir: s })
+    <$> O.option anyDirReader
+          (O.long "in-dir"
+        <> O.short 'd'
+        <> O.metavar "DIRECTORY"
+        <> O.help "Image board initial directory"
           )
 
 portReader :: O.ReadM Net.Port
