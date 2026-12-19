@@ -1,8 +1,8 @@
 module AppState
   ( Error(..)
-  , AppEnv(..)
-  , newAppEnv'
-  , newAppEnv
+  , Env(..)
+  , class EnvConstructor
+  , newEnv
   ) where
 
 import Prelude
@@ -21,33 +21,39 @@ data Error
   = AntiDdosError String
   | CfgError Cfg.Error
 
-newtype AppEnv = AppEnv
+
+-- |Application "environment", ie, the environment for read monad
+-- |(common data for whole the application)
+newtype Env = Env
   {
     cfg      :: Cfg.Cfg
   , antiDdos :: AntiDdos.AntiDdosBackend
   }
 
 
-newAppEnv' :: Cfg.Cfg -> ExceptT Error Effect AppEnv
-newAppEnv' (Cfg.Cfg cfg) = do
-  eitherRefAllClients <- lift
-    $ AntiDdos.newRefAntiDdos
-    cfg.antiDdos
-  case eitherRefAllClients of
-    Left e -> throwError
-            $ AntiDdosError
-            $ "newAntiDdos failed: "
-           <> show e
-    Right refAllClients -> do
-      pure $ AppEnv { cfg: Cfg.Cfg cfg
-                    , antiDdos: refAllClients
-                    }
+-- |General constructor for application environment
+class EnvConstructor a1 m where
+  newEnv :: a1 -> ExceptT Error m Env
 
+instance EnvConstructor Cfg.Cfg Effect where
+  newEnv (Cfg.Cfg cfg) = do
+    eitherRefAllClients <- lift
+      $ AntiDdos.newRefAntiDdos
+      cfg.antiDdos
+    case eitherRefAllClients of
+      Left e -> throwError
+              $ AntiDdosError
+              $ "newAntiDdos failed: "
+             <> show e
+      Right refAllClients -> do
+        pure $ Env { cfg: Cfg.Cfg cfg
+                   , antiDdos: refAllClients
+                   }
 
-newAppEnv :: Cfg.CfgPath -> ExceptT Error Aff AppEnv
-newAppEnv cfgFilePath = do
-  -- XXX `withExceptT` transforms the `Error` inside `Except Error m a`:
-  cfg <- withExceptT CfgError $ Cfg.readCfg cfgFilePath
-  -- XXX `mapExceptT` transforms `Error` and `m` and
-  -- XXX the result `a` inside `Except Error m a`:
-  mapExceptT liftEffect $ newAppEnv' cfg
+instance EnvConstructor Cfg.CfgPath Aff where
+  newEnv cfgFilePath = do
+    -- XXX `withExceptT` transforms the `Error` inside `Except Error m a`:
+    cfg <- withExceptT CfgError $ Cfg.readCfg cfgFilePath
+    -- XXX `mapExceptT` transforms `Error` and `m` and
+    -- XXX the result `a` inside `Except Error m a`:
+    mapExceptT liftEffect $ newEnv cfg
