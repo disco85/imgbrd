@@ -21,12 +21,12 @@ import Data.Maybe (maybe)
 import Node.Process as Process
 import AntiDdos as AntiDdos
 import Cfg as Cfg
+import Common as Common
 
 
 data Error
   = AntiDdosError String
   | CfgError Cfg.Error
-  | InitialCwdError String
 
 
 -- |Application "environment", ie, the environment for read monad
@@ -53,15 +53,7 @@ instance EnvConstructor Cfg.Cfg Effect where
         (AntiDdosError <<< ("newAntiDdos failed: " <> _) <<< show)
       $ liftEither eitherRefAllClients
 
-    cwd <- lift Process.cwd
-    initialCwd <- except
-      $ maybe
-          (Left
-             $ InitialCwdError
-             $ "Invalid initial absolute directory: "
-            <> cwd)
-          Right
-      $ parseAbsDir PathyParser.posixParser cwd
+    initialCwd <- lift Common.getCwd
     pure $ Env { cfg: Cfg.Cfg cfg
                , antiDdos: refAllClients
                , initialCwd: initialCwd

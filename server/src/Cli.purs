@@ -43,9 +43,7 @@ type InitOptions =
 
 type RunOptions =
   {
-    -- |Port Web frontend to start listening
-    webPort     :: Net.Port  -- TODO remove it, it will be in cfg
-  , cfgFilePath :: Maybe AnyFile
+    cfgFilePath :: Maybe AnyFile
   }
 
 -- |Command-specific options
@@ -121,26 +119,18 @@ initP =
         <> O.help "Image board initial directory"
           )
 
-portReader :: O.ReadM Net.Port
-portReader = O.eitherReader \s -> do
-  n <- maybe (Left $ "String cannot be used as a port: " <> s) Right $ Int.fromString s
-  Net.mkPort n
+-- portReader :: O.ReadM Net.Port
+-- portReader = O.eitherReader \s -> do
+--   n <- maybe (Left $ "String cannot be used as a port: " <> s) Right $ Int.fromString s
+--   Net.mkPort n
 
 
 -- |Run command
 runP :: O.Parser Command
 runP =
   Run <$>
-    ( { webPort: _, cfgFilePath: _ }
-      <$> O.option portReader
-            (O.long "port"
-          <> O.short 'p'
-          <> O.metavar "PORT"
-          <> O.value Const.defaultWebPort
-          <> O.showDefault
-          <> O.help "Server port"
-            )
-      <*> optional
+    ( { cfgFilePath: _ }
+      <$> optional
             (O.option anyFileReader
               (O.long "cfg"
             <> O.short 'c'

@@ -42,11 +42,11 @@ dispatchCli = do
   -- logShow $ cliOptions
   case cliOptions.command of
     Cli.Init args -> logShow $ cliOptions.command -- TODO
-    Cli.Run args -> startNormalRun args.port
+    Cli.Run args -> doRunCommand args
 
 
-startNormalRun :: Net.Port -> Effect Unit -- ServerM
-startNormalRun port = do
+doRunCommand :: Cli.RunOptions -> Effect Unit -- ServerM
+doRunCommand port = do
   void $ serve { port: Conv.conv' @Int port } { route, router }
   where
   router { route: Hello name } = do

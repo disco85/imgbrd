@@ -4,17 +4,20 @@ import Prelude
 
 import Effect (Effect)
 import Effect.Now as Now
+import Effect.Exception (error)
 import Foreign as Foreign
+import Control.Monad.Error.Class (throwError)
 import Data.DateTime.Instant (unInstant)
 import Data.Int (ceil, toNumber)
-import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..), maybe)
 import Data.Map as Map
 import Data.Tuple (Tuple(..))
 import Data.Time.Duration (Seconds(..), Milliseconds(..))
 -- import Data.Ord as Ord
-import Pathy.Printer as Printer
+import Pathy.Printer as PathyPrinter
 import Pathy.Phantom as PathyPhantom
-import Pathy (SandboxedPath)
+import Pathy.Parser as PathyParser
+import Pathy (SandboxedPath, AbsDir)
 import Node.Process as Process
 import Node.Platform as Platform
 import Simple.JSON as JSON
@@ -125,11 +128,11 @@ instance writeForeignJsonMilliseconds ::
     Foreign.unsafeToForeign n
 
 
-pathPrinter :: Printer.Printer
+pathPrinter :: PathyPrinter.Printer
 pathPrinter = do
   case Process.platform of
-    Just Platform.Win32 -> Printer.windowsPrinter
-    _ -> Printer.posixPrinter
+    Just Platform.Win32 -> PathyPrinter.windowsPrinter
+    _ -> PathyPrinter.posixPrinter
 
 
 showPath
@@ -138,4 +141,15 @@ showPath
   => PathyPhantom.IsDirOrFile b
   => SandboxedPath a b
   -> String
-showPath = Printer.printPath pathPrinter
+showPath = PathyPrinter.printPath pathPrinter
+
+
+-- |Returns current working directory as `AbsDir`. If it cannot
+-- |be obtained, it is treated as "system" error and is thrown !
+getCwd :: Effect AbsDir
+getCwd = do
+  cwd <- Process.cwd
+  maybe
+    (throwError $ error "Cannot obtain the current directory")
+    pure
+    (PathyParser.parseAbsDir PathyParser.posixParser cwd)
