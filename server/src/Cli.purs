@@ -3,7 +3,9 @@
 
 module Cli
   ( Options(..)
-  , GlobalOptions(..)
+  , InitOptions(..)
+  , RunOptions(..)
+  -- , GlobalOptions(..)
   , Command(..)
   , runCli
   ) where
@@ -18,8 +20,8 @@ import Data.Either (Either(..))
 -- import Data.Semigroup ((<>))
 import Effect (Effect)
 -- import Effect.Console (log)
-import Pathy (AnyDir, AbsFile)
-import Pathy.Parser (parseAbsDir, parseRelDir, parseAbsFile)
+import Pathy (AnyDir, AnyFile)
+import Pathy.Parser (parseAbsDir, parseRelDir, parseAbsFile, parseRelFile)
 import Pathy.Parser as PathyParser
 import Options.Applicative as O
 import Const as Const
@@ -28,16 +30,28 @@ import Net as Net
 
 
 -- |Common options
-type GlobalOptions =
-  { config :: Maybe AbsFile
-  , verbose :: Boolean
+-- type GlobalOptions =
+--   { config :: Maybe AbsFile
+--   , verbose :: Boolean
+--   }
+
+type InitOptions =
+  {
+    -- |Initialize setup in this directory
+    initInDir :: AnyDir
   }
 
+type RunOptions =
+  {
+    -- |Port Web frontend to start listening
+    webPort     :: Net.Port  -- TODO remove it, it will be in cfg
+  , cfgFilePath :: Maybe AnyFile
+  }
 
 -- |Command-specific options
 data Command
-  = Init { initInDir :: AnyDir }
-  | Run { port :: Net.Port }
+  = Init InitOptions
+  | Run RunOptions
 
 instance Show Command where
   show (Init args) = "Init { " <> show args <> " }"
@@ -46,45 +60,54 @@ instance Show Command where
 
 -- |Complete application options
 type Options =
-  { global :: GlobalOptions
-  , command :: Command
+  { command :: Command
+  -- , global :: GlobalOptions
   }
 
 
 -- |Global options parser
-globalOptionsP :: O.Parser GlobalOptions
-globalOptionsP =
-  { config: _
-  , verbose: _
-  }
-  <$> optional
-      (O.option absFileReader
-        (O.long "config"
-      <> O.short 'c'
-      <> O.metavar "FILE"
-      <> O.help "Configuration file"
-        )
-      )
-  <*> O.switch
-        (O.long "verbose"
-      <> O.short 'v'
-      <> O.help "Enable verbose output"
-        )
+-- globalOptionsP :: O.Parser GlobalOptions
+-- globalOptionsP =
+--   { config: _
+--   , verbose: _
+--   }
+--   <$> optional
+--       (O.option absFileReader
+--         (O.long "config"
+--       <> O.short 'c'
+--       <> O.metavar "FILE"
+--       <> O.help "Configuration file"
+--         )
+--       )
+--   <*> O.switch
+--         (O.long "verbose"
+--       <> O.short 'v'
+--       <> O.help "Enable verbose output"
+--         )
 
 
 anyDirReader :: O.ReadM AnyDir
 anyDirReader = O.eitherReader \s -> do
-  let r =     Left <$> parseAbsDir PathyParser.posixParser s
-          <|> Right <$> parseRelDir PathyParser.posixParser s
+  let r =  Left <$> parseAbsDir PathyParser.posixParser s
+       <|> Right <$> parseRelDir PathyParser.posixParser s
   case r of
     Just p -> pure p
     Nothing ->
       Left $ "String cannot be used as a relative/absolute directory: " <> s
 
-absFileReader :: O.ReadM AbsFile
-absFileReader = O.eitherReader $
-  maybe (Left "String cannot be used as an absolute file") Right
-  <<< parseAbsFile PathyParser.posixParser
+anyFileReader :: O.ReadM AnyFile
+anyFileReader = O.eitherReader \s -> do
+  let r =  Left <$> parseAbsFile PathyParser.posixParser s
+       <|> Right <$> parseRelFile PathyParser.posixParser s
+  case r of
+    Just p -> pure p
+    Nothing ->
+      Left $ "String cannot be used as a relative/absolute file: " <> s
+
+-- absFileReader :: O.ReadM AbsFile
+-- absFileReader = O.eitherReader $
+--   maybe (Left "String cannot be used as an absolute file") Right
+--   <<< parseAbsFile PathyParser.posixParser
 
 
 -- |Init command
@@ -107,15 +130,27 @@ portReader = O.eitherReader \s -> do
 -- |Run command
 runP :: O.Parser Command
 runP =
-  Run <<< { port: _ }
-    <$> O.option portReader
-          (O.long "port"
-        <> O.short 'p'
-        <> O.metavar "PORT"
-        <> O.value Const.defaultWebPort
-        <> O.showDefault
-        <> O.help "Server port"
-          )
+  Run <$>
+    ( { webPort: _, cfgFilePath: _ }
+      <$> O.option portReader
+            (O.long "port"
+          <> O.short 'p'
+          <> O.metavar "PORT"
+          <> O.value Const.defaultWebPort
+          <> O.showDefault
+          <> O.help "Server port"
+            )
+      <*> optional
+            (O.option anyFileReader
+              (O.long "cfg"
+            <> O.short 'c'
+            <> O.metavar "FILE"
+            -- <> O.value Const.defaultWebPort
+            -- <> O.showDefault
+            <> O.help "Configuration file"
+              )
+            )
+    )
 
 -- |Subcommands
 commandP :: O.Parser Command
@@ -135,11 +170,12 @@ commandP =
 -- |Combine global options and subcommands
 optionsP :: O.Parser Options
 optionsP =
-  { global: _
-  , command: _
+  { command: _
+  -- , global: _
   }
-  <$> globalOptionsP
-  <*> commandP
+  <$> commandP
+  -- <$> globalOptionsP
+  -- <*> commandP
 
 
 -- |Top-level parser description
