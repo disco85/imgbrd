@@ -18,8 +18,8 @@ import Data.Either (Either(..))
 -- import Data.Semigroup ((<>))
 import Effect (Effect)
 -- import Effect.Console (log)
-import Pathy (AnyDir)
-import Pathy.Parser (parseAbsDir, parseRelDir)
+import Pathy (AnyDir, AbsFile)
+import Pathy.Parser (parseAbsDir, parseRelDir, parseAbsFile)
 import Pathy.Parser as PathyParser
 import Options.Applicative as O
 import Const as Const
@@ -29,7 +29,7 @@ import Net as Net
 
 -- |Common options
 type GlobalOptions =
-  { config :: Maybe String
+  { config :: Maybe AbsFile
   , verbose :: Boolean
   }
 
@@ -58,7 +58,7 @@ globalOptionsP =
   , verbose: _
   }
   <$> optional
-      (O.strOption
+      (O.option absFileReader
         (O.long "config"
       <> O.short 'c'
       <> O.metavar "FILE"
@@ -80,6 +80,11 @@ anyDirReader = O.eitherReader \s -> do
     Just p -> pure p
     Nothing ->
       Left $ "String cannot be used as a relative/absolute directory: " <> s
+
+absFileReader :: O.ReadM AbsFile
+absFileReader = O.eitherReader $
+  maybe (Left "String cannot be used as an absolute file") Right
+  <<< parseAbsFile PathyParser.posixParser
 
 
 -- |Init command
@@ -148,6 +153,8 @@ parserInfo =
     )
 
 
+-- |Being evaludated, returns `Options` of the entered command line
+-- |running the application
 runCli :: Effect Options
 runCli = O.execParser parserInfo
 
