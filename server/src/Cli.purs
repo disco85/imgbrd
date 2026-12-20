@@ -39,6 +39,10 @@ data Command
   = Init { initInDir :: AnyDir }
   | Run { port :: Net.Port }
 
+instance Show Command where
+  show (Init args) = "Init { " <> show args <> " }"
+  show (Run args) = "Run { " <> show args <> " }"
+
 
 -- |Complete application options
 type Options =
