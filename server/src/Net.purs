@@ -7,13 +7,15 @@ module Net
 
 import Prelude
 import Data.Either (Either(..))
+import Simple.JSON as JSON
 import Conv as Conv
 
 
 newtype Port = Port Int
 
 derive newtype instance Show Port
-
+derive newtype instance JSON.ReadForeign Port
+derive newtype instance JSON.WriteForeign Port
 
 mkPort :: Int -> Either String Port
 mkPort n | n >= 1 && n <= 49151 = Right $ Port n

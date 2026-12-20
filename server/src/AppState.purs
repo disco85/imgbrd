@@ -18,6 +18,7 @@ import Pathy.Parser as PathyParser
 import Data.Either (Either(..))
 import Data.Bifunctor (bimap)
 import Data.Maybe (maybe)
+import Data.Newtype (class Newtype)
 import Node.Process as Process
 import AntiDdos as AntiDdos
 import Cfg as Cfg
@@ -27,6 +28,10 @@ import Common as Common
 data Error
   = AntiDdosError String
   | CfgError Cfg.Error
+
+instance Show Error where
+  show (AntiDdosError s) = "AntiDdosError: " <> s
+  show (CfgError e) = "CfgError: " <> show e
 
 
 -- |Application "environment", ie, the environment for read monad
@@ -38,6 +43,7 @@ newtype Env = Env
   , initialCwd :: AbsDir
   }
 
+derive instance Newtype Env _
 
 -- |General constructor for application environment
 class EnvConstructor a1 m where

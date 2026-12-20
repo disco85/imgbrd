@@ -19,5 +19,7 @@ defaultWebPort = Net.unsafePort 3030
 
 
 -- |Expected name of the configuration file
-cfgFileName :: PathyName.Name Pathy.File
-cfgFileName = PathyName.reflectName (Proxy :: Proxy "puretisan.json")
+-- cfgFileName :: PathyName.Name Pathy.File
+-- cfgFileName = PathyName.reflectName (Proxy :: Proxy "puretisan.json")
+cfgFileName :: Pathy.RelFile
+cfgFileName = Pathy.file (Proxy :: Proxy "puretisan.json")
