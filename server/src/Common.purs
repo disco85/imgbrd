@@ -156,6 +156,10 @@ getCwd :: Effect AbsDir
 getCwd = do
   cwd <- Process.cwd
   maybe
-    (throwError $ error "Cannot obtain the current directory")
+    (throwError
+     $ error
+     $ "Cannot parse CWD as absolute directory: " <> cwd)
     pure
-    (PathyParser.parseAbsDir PathyParser.posixParser cwd)
+    (PathyParser.parseAbsDir PathyParser.posixParser
+     -- Pathy requires directory paths to end with a separator:
+     $ cwd <> "/")
