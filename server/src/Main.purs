@@ -68,14 +68,6 @@ dispatchCli = do
 
 --TODO rename cfgFilePath to cfgPath everywhere
 
--- ranWithCfgFile :: Maybe AnyFile -> Effect Cfg.CfgPath
--- ranWithCfgFile mbCfgPath = do
---   cwd <- Common.getCwd
---   pure case mbCfgPath of
---     Just (Left f) -> sandbox rootDir f
---     Just (Right f) -> sandbox cwd f
---     Nothing -> sandbox cwd $ Const.cfgFileName
-
 -- |Tries to return the `Cfg.CfgPath` (path to config file) from `AnyFile` if
 -- |it is known. If it is not, the default config file name is used in the CWD
 ranWithCfgFile
@@ -100,6 +92,7 @@ ranWithCfgFile mbAnyCfgPath = do
     Just r -> pure r
 
 
+-- |Common processing of application errors
 handleErrors
   :: forall a m
    . MonadEffect m
@@ -138,3 +131,8 @@ doRunCommand runOptions =
       case result of
         Left e -> ok $ "Decoding error: " <> show e
         Right lp -> ok $ "Title: " <> show lp.title
+
+doInitCommand :: Cli.InitOptions -> Aff Unit
+doInitCommand initOptions =
+  handleErrors $ runExceptT do
+    Cfg.writeCfg
