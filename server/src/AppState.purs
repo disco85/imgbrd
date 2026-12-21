@@ -66,7 +66,7 @@ instance EnvConstructor Cfg.Cfg Effect where
                }
 
 
-instance EnvConstructor Cfg.CfgPath Aff where
+instance EnvConstructor Common.CfgPath Aff where
   newEnv cfgFilePath = do
     -- XXX `withExceptT` transforms the `Error` inside `Except Error m a`:
     cfg <- withExceptT CfgError $ Cfg.readCfg cfgFilePath

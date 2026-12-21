@@ -17,7 +17,7 @@ import Data.Time.Duration (Seconds(..), Milliseconds(..))
 import Pathy.Printer as PathyPrinter
 import Pathy.Phantom as PathyPhantom
 import Pathy.Parser as PathyParser
-import Pathy (Path, SandboxedPath, AbsDir)
+import Pathy (Path, SandboxedPath, Abs, File, AbsDir)
 import Node.Process as Process
 import Node.Platform as Platform
 import Simple.JSON as JSON
@@ -163,3 +163,7 @@ getCwd = do
     (PathyParser.parseAbsDir PathyParser.posixParser
      -- Pathy requires directory paths to end with a separator:
      $ cwd <> "/")
+
+
+-- |Path to cfg file
+type CfgPath = SandboxedPath Abs File

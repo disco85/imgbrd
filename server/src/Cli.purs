@@ -8,22 +8,29 @@ module Cli
   -- , GlobalOptions(..)
   , Command(..)
   , runCli
+  , anyCfgFile
   ) where
 
 
 import Prelude
 
 import Control.Alt ((<|>))
+import Control.Monad.Error.Class (throwError)
+import Control.Monad.Except.Trans
+  (runExceptT, except, withExceptT, mapExceptT, ExceptT)
+import Effect.Class (liftEffect, class MonadEffect)
 import Data.Int as Int
 import Data.Maybe (Maybe(..), optional, maybe)
 import Data.Either (Either(..))
+import Data.Tuple.Nested ((/\))
 -- import Data.Semigroup ((<>))
 import Effect (Effect)
 -- import Effect.Console (log)
-import Pathy (AnyDir, AnyFile)
+import Pathy (AnyDir, AnyFile, rootDir, (</>), sandbox)
 import Pathy.Parser (parseAbsDir, parseRelDir, parseAbsFile, parseRelFile)
 import Pathy.Parser as PathyParser
 import Options.Applicative as O
+import Common as Common
 import Const as Const
 import Net as Net
 
@@ -183,6 +190,30 @@ parserInfo =
 -- |running the application
 runCli :: Effect Options
 runCli = O.execParser parserInfo
+
+
+-- |Tries to return the `Cfg.CfgPath` (path to config file) from `AnyFile` if
+-- |it is known. If it is not, the default config file name is used in the CWD
+anyCfgFile
+  :: Maybe AnyFile -> ExceptT String Effect Common.CfgPath
+anyCfgFile mbAnyCfgFile = do
+  cwd <- liftEffect $ Common.getCwd
+  let
+    (sandboxDir /\ plainCfgPath) =
+      case mbAnyCfgFile of
+        Just (Left f)  -> rootDir /\ f
+        Just (Right f) -> cwd /\ (cwd </> f)
+        Nothing        -> cwd /\ (cwd </> Const.cfgFileName)
+
+    resCfgPath = sandbox sandboxDir plainCfgPath
+
+  case resCfgPath of
+    Nothing -> throwError
+               $ "Cannot sandbox config path "
+              <> Common.showPath plainCfgPath
+              <> " in sandbox dir "
+              <> Common.showPath sandboxDir
+    Just r -> pure r
 
 
 -- Application logic

@@ -4,7 +4,6 @@ module Cfg
   , writeCfg
   , writeDefaultCfg
   , Error(..)
-  , CfgPath
   ) where
 
 import Prelude
@@ -37,10 +36,6 @@ instance Show Error where
   show (DecodeError s) = "DecodeError: " <> s
 
 
--- |Path to cfg file
-type CfgPath = SandboxedPath Abs File
-
-
 newtype Cfg = Cfg
   {
     antiDdos :: AntiDdos.Options
@@ -58,7 +53,7 @@ instance Common.Default Cfg where
     , webPort: Const.defaultWebPort
     }
 
-readCfg :: CfgPath -> ExceptT Error Aff Cfg
+readCfg :: Common.CfgPath -> ExceptT Error Aff Cfg
 readCfg cfgFilePath = do
   readResult <- lift
     $ try
@@ -75,7 +70,7 @@ readCfg cfgFilePath = do
       pure cfg
 
 
-writeCfg :: Cfg -> CfgPath -> ExceptT Error Aff Unit
+writeCfg :: Cfg -> Common.CfgPath -> ExceptT Error Aff Unit
 writeCfg cfg cfgFilePath = do
   writeResult <- lift
     $ try
@@ -88,5 +83,5 @@ writeCfg cfg cfgFilePath = do
     Right _ -> pure unit
 
 
-writeDefaultCfg :: CfgPath -> ExceptT Error Aff Unit
+writeDefaultCfg :: Common.CfgPath -> ExceptT Error Aff Unit
 writeDefaultCfg = writeCfg Common.def

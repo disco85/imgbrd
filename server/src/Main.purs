@@ -68,29 +68,6 @@ dispatchCli = do
 
 --TODO rename cfgFilePath to cfgPath everywhere
 
--- |Tries to return the `Cfg.CfgPath` (path to config file) from `AnyFile` if
--- |it is known. If it is not, the default config file name is used in the CWD
-ranWithCfgFile
-  :: Maybe AnyFile -> ExceptT String Effect Cfg.CfgPath
-ranWithCfgFile mbAnyCfgPath = do
-  cwd <- liftEffect $ Common.getCwd
-  let
-    (sandboxDir /\ plainCfgPath) =
-      case mbAnyCfgPath of
-        Just (Left f)  -> rootDir /\ f
-        Just (Right f) -> cwd /\ (cwd </> f)
-        Nothing        -> cwd /\ (cwd </> Const.cfgFileName)
-
-    resCfgPath = sandbox sandboxDir plainCfgPath
-
-  case resCfgPath of
-    Nothing -> throwError
-               $ "Cannot sandbox config path "
-              <> Common.showPath plainCfgPath
-              <> " in sandbox dir "
-              <> Common.showPath sandboxDir
-    Just r -> pure r
-
 
 -- |Common processing of application errors
 handleErrors
@@ -111,7 +88,7 @@ doRunCommand runOptions =
     cfgPath <-
       mapExceptT liftEffect
         $ withExceptT CfgPathError
-        $ ranWithCfgFile runOptions.cfgFilePath
+        $ Cli.anyCfgFile runOptions.cfgFilePath
 
     appSt <-
       withExceptT
@@ -132,7 +109,7 @@ doRunCommand runOptions =
         Left e -> ok $ "Decoding error: " <> show e
         Right lp -> ok $ "Title: " <> show lp.title
 
-doInitCommand :: Cli.InitOptions -> Aff Unit
-doInitCommand initOptions =
-  handleErrors $ runExceptT do
-    Cfg.writeCfg
+-- doInitCommand :: Cli.InitOptions -> Aff Unit
+-- doInitCommand initOptions =
+--   handleErrors $ runExceptT do
+--     Cfg.writeDefaultCfg
