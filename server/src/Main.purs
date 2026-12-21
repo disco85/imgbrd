@@ -78,17 +78,18 @@ dispatchCli = do
 
 -- |Tries to return the `Cfg.CfgPath` (path to config file) from `AnyFile` if
 -- |it is known. If it is not, the default config file name is used in the CWD
-ranWithCfgFile :: Maybe AnyFile -> ExceptT String Effect Cfg.CfgPath
+ranWithCfgFile
+  :: Maybe AnyFile -> ExceptT String Effect Cfg.CfgPath
 ranWithCfgFile mbAnyCfgPath = do
   cwd <- liftEffect $ Common.getCwd
   let
     (sandboxDir /\ plainCfgPath) =
       case mbAnyCfgPath of
-        Just (Left f) -> rootDir /\ f
+        Just (Left f)  -> rootDir /\ f
         Just (Right f) -> cwd /\ (cwd </> f)
-        Nothing -> cwd /\ (cwd </> Const.cfgFileName)
+        Nothing        -> cwd /\ (cwd </> Const.cfgFileName)
 
-    (resCfgPath :: Maybe Cfg.CfgPath) = sandbox sandboxDir plainCfgPath
+    resCfgPath = sandbox sandboxDir plainCfgPath
 
   case resCfgPath of
     Nothing -> throwError
@@ -99,7 +100,11 @@ ranWithCfgFile mbAnyCfgPath = do
     Just r -> pure r
 
 
-handleErrors :: forall a m. MonadEffect m => m (Either Error a) -> m Unit
+handleErrors
+  :: forall a m
+   . MonadEffect m
+  => m (Either Error a)
+  -> m Unit
 handleErrors mresult = do
   result <- mresult
   case result of
