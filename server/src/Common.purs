@@ -17,7 +17,7 @@ import Data.Time.Duration (Seconds(..), Milliseconds(..))
 import Pathy.Printer as PathyPrinter
 import Pathy.Phantom as PathyPhantom
 import Pathy.Parser as PathyParser
-import Pathy (SandboxedPath, AbsDir)
+import Pathy (Path, SandboxedPath, AbsDir)
 import Node.Process as Process
 import Node.Platform as Platform
 import Simple.JSON as JSON
@@ -135,13 +135,19 @@ pathPrinter = do
     _ -> PathyPrinter.posixPrinter
 
 
-showPath
-  :: forall a b
-  .  PathyPhantom.IsRelOrAbs a
-  => PathyPhantom.IsDirOrFile b
-  => SandboxedPath a b
-  -> String
-showPath = PathyPrinter.printPath pathPrinter
+class ShowPath f where
+  showPath
+    :: forall a b
+     . PathyPhantom.IsRelOrAbs a
+    => PathyPhantom.IsDirOrFile b
+    => f a b
+    -> String
+
+instance ShowPath SandboxedPath where
+  showPath = PathyPrinter.printPath pathPrinter
+
+instance ShowPath Path where
+  showPath = PathyPrinter.debugPrintPath pathPrinter
 
 
 -- |Returns current working directory as `AbsDir`. If it cannot
