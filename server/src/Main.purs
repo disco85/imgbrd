@@ -6,6 +6,7 @@ import Data.Maybe (Maybe(..), maybe)
 import Data.Newtype (unwrap)
 import Data.Functor (void)
 import Data.Tuple (Tuple(..))
+import Data.Tuple.Nested ((/\))
 import HTTPurple
 import Control.Monad.Except.Trans
   (runExceptT, except, withExceptT, mapExceptT, ExceptT)
@@ -81,12 +82,14 @@ ranWithCfgFile :: Maybe AnyFile -> ExceptT String Effect Cfg.CfgPath
 ranWithCfgFile mbAnyCfgPath = do
   cwd <- liftEffect $ Common.getCwd
   let
-    Tuple (sandboxDir :: AbsDir) (plainCfgPath :: AbsFile) =
+    (sandboxDir /\ plainCfgPath) =
       case mbAnyCfgPath of
-        Just (Left f) -> Tuple rootDir f
-        Just (Right f) -> Tuple cwd (cwd </> f)
-        Nothing -> Tuple cwd (cwd </> Const.cfgFileName)
+        Just (Left f) -> rootDir /\ f
+        Just (Right f) -> cwd /\ (cwd </> f)
+        Nothing -> cwd /\ (cwd </> Const.cfgFileName)
+
     (resCfgPath :: Maybe Cfg.CfgPath) = sandbox sandboxDir plainCfgPath
+
   case resCfgPath of
     Nothing -> throwError
                $ "Cannot sandbox config path "
@@ -105,7 +108,7 @@ handleErrors mresult = do
 
 
 doRunCommand :: Cli.RunOptions -> Aff Unit
-doRunCommand runOptions = do
+doRunCommand runOptions =
   handleErrors $ runExceptT do
     cfgPath <-
       mapExceptT liftEffect
