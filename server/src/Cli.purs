@@ -156,7 +156,7 @@ commandP =
   O.hsubparser
   (O.command "init"
      (O.info initP
-        (O.progDesc "Initialize a project")
+        (O.progDesc "Create files needed for the board with default data")
      )
 <> O.command "run"
      (O.info runP
