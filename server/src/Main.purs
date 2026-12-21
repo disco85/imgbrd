@@ -31,10 +31,12 @@ import Cfg as Cfg
 
 data Error
   = CfgPathError String
+  | WriteCfgError String
   | AppEnvError String
 
 instance Show Error where
   show (CfgPathError s) = "CfgPathError: " <> s
+  show (WriteCfgError s) = "WriteCfgError: " <> s
   show (AppEnvError s) = "AppEnvError: " <> s
 
 
@@ -63,11 +65,11 @@ dispatchCli = do
   cliOptions <- Cli.runCli
   -- logShow $ cliOptions
   case cliOptions.command of
-    Cli.Init args -> logShow $ cliOptions.command -- TODO
+    Cli.Init args -> launchAff_ $ doInitCommand args
     Cli.Run args -> launchAff_ $ doRunCommand args
 
 --TODO rename cfgFilePath to cfgPath everywhere
-
+--TODO catch all exceptions and convert them to SystemError (add such)
 
 -- |Common processing of application errors
 handleErrors
@@ -87,8 +89,8 @@ doRunCommand runOptions =
   handleErrors $ runExceptT do
     cfgPath <-
       mapExceptT liftEffect
-        $ withExceptT CfgPathError
-        $ Cli.anyCfgFile runOptions.cfgFilePath
+      $ withExceptT CfgPathError
+      $ Cli.getCfgPath runOptions.cfgFilePath
 
     appSt <-
       withExceptT
@@ -97,7 +99,7 @@ doRunCommand runOptions =
 
     liftEffect $ serve
       { port: Conv.conv' @Int
-              $ (unwrap (unwrap appSt).cfg).webPort
+            $ (unwrap (unwrap appSt).cfg).webPort
       }
       { route, router }
   where
@@ -109,7 +111,19 @@ doRunCommand runOptions =
         Left e -> ok $ "Decoding error: " <> show e
         Right lp -> ok $ "Title: " <> show lp.title
 
--- doInitCommand :: Cli.InitOptions -> Aff Unit
--- doInitCommand initOptions =
---   handleErrors $ runExceptT do
---     Cfg.writeDefaultCfg
+
+doInitCommand :: Cli.InitOptions -> Aff Unit
+doInitCommand initOptions =
+  handleErrors $ runExceptT do
+    (initDir :: AbsDir) <- liftEffect $ Cli.getInitDir $ initOptions.initDir
+    cfgPath <-
+      mapExceptT liftEffect
+      $ withExceptT CfgPathError
+      $ Cli.getCfgPath
+      $ Just
+      $ Left
+      $ initDir </> Const.cfgFileName
+
+    withExceptT
+      (WriteCfgError <<< show)
+      $ Cfg.writeDefaultCfg cfgPath

@@ -8,7 +8,8 @@ module Cli
   -- , GlobalOptions(..)
   , Command(..)
   , runCli
-  , anyCfgFile
+  , getCfgPath
+  , getInitDir
   ) where
 
 
@@ -26,7 +27,7 @@ import Data.Tuple.Nested ((/\))
 -- import Data.Semigroup ((<>))
 import Effect (Effect)
 -- import Effect.Console (log)
-import Pathy (AnyDir, AnyFile, rootDir, (</>), sandbox)
+import Pathy (AnyDir, AnyFile, AbsDir, rootDir, (</>), sandbox)
 import Pathy.Parser (parseAbsDir, parseRelDir, parseAbsFile, parseRelFile)
 import Pathy.Parser as PathyParser
 import Options.Applicative as O
@@ -45,7 +46,7 @@ import Net as Net
 type InitOptions =
   {
     -- |Initialize setup in this directory
-    initInDir :: AnyDir
+    initDir :: AnyDir
   }
 
 type RunOptions =
@@ -118,7 +119,7 @@ anyFileReader = O.eitherReader \s -> do
 -- |Init command
 initP :: O.Parser Command
 initP =
-  Init <<< { initInDir: _ } -- same: (\s -> Init { initInDir: s })
+  Init <<< { initDir: _ } -- same: (\s -> Init { initInDir: s })
     <$> O.option anyDirReader
           (O.long "in-dir"
         <> O.short 'd'
@@ -192,11 +193,12 @@ runCli :: Effect Options
 runCli = O.execParser parserInfo
 
 
--- |Tries to return the `Cfg.CfgPath` (path to config file) from `AnyFile` if
--- |it is known. If it is not, the default config file name is used in the CWD
-anyCfgFile
+-- |Tries to return the `CfgPath` (path to config file) from `AnyFile`
+-- |passed to CLI options if (if it was really passed). If it was not,
+-- |the default config file name is used in the CWD
+getCfgPath
   :: Maybe AnyFile -> ExceptT String Effect Common.CfgPath
-anyCfgFile mbAnyCfgFile = do
+getCfgPath mbAnyCfgFile = do
   cwd <- liftEffect $ Common.getCwd
   let
     (sandboxDir /\ plainCfgPath) =
@@ -214,6 +216,15 @@ anyCfgFile mbAnyCfgFile = do
               <> " in sandbox dir "
               <> Common.showPath sandboxDir
     Just r -> pure r
+
+
+-- |Get init dir passed to CLI, but as `AbsDir`
+getInitDir :: AnyDir -> Effect AbsDir
+getInitDir anyInitDir = do
+  cwd <- liftEffect $ Common.getCwd
+  case anyInitDir of
+    Left d -> pure d
+    Right d -> pure $ cwd </> d
 
 
 -- Application logic

@@ -18,8 +18,10 @@ import Pathy (Abs, File, SandboxedPath)
 import Effect.Aff (Aff, try)
 -- import Effect.Class (liftEffect)
 import Effect.Exception (message)
+import Effect.Class (liftEffect)
 import Node.Encoding (Encoding(..))
-import Node.FS.Aff as FS
+import Node.FS.Aff as FSAff
+import Node.FS.Sync as FSSync-- (exists)
 import Common as Common
 import Const as Const
 import Net as Net
@@ -57,7 +59,7 @@ readCfg :: Common.CfgPath -> ExceptT Error Aff Cfg
 readCfg cfgFilePath = do
   readResult <- lift
     $ try
-    $ FS.readTextFile UTF8
+    $ FSAff.readTextFile UTF8
     $ Common.showPath cfgFilePath
 
   buf <- case readResult of
@@ -74,7 +76,7 @@ writeCfg :: Cfg -> Common.CfgPath -> ExceptT Error Aff Unit
 writeCfg cfg cfgFilePath = do
   writeResult <- lift
     $ try
-    $ FS.writeTextFile UTF8
+    $ FSAff.writeTextFile UTF8
         (Common.showPath cfgFilePath)
         (JSON.writeJSON cfg)
 
@@ -83,5 +85,18 @@ writeCfg cfg cfgFilePath = do
     Right _ -> pure unit
 
 
+-- |Writes the default config file but if such file already exists,
+-- |raises `WriteError`
 writeDefaultCfg :: Common.CfgPath -> ExceptT Error Aff Unit
-writeDefaultCfg = writeCfg Common.def
+writeDefaultCfg cfgFilePath = do
+  let sCfgFilePath = Common.showPath cfgFilePath
+
+  cfgExists <- liftEffect $ FSSync.exists sCfgFilePath
+
+  when cfgExists $
+    throwError $ WriteError $
+      "Configuration file "
+        <> sCfgFilePath
+        <> " already exists in this directory"
+
+  writeCfg Common.def cfgFilePath
