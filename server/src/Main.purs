@@ -5,6 +5,7 @@ import Data.Either (Either(..))
 import Data.Maybe (Maybe(..), maybe)
 import Data.Newtype (unwrap)
 import Data.Functor (void)
+import Data.Function (identity)
 import Data.Bifunctor (lmap)
 import Data.Tuple (Tuple(..))
 import Data.Tuple.Nested ((/\))
@@ -87,11 +88,14 @@ instance Common.ExhibitExceptions Aff Error where
 -- |Common processing of application errors
 handleErrors
   :: forall a
-   . Aff (Either Error a)
+   . ExceptT Error Aff a
   -> Aff Unit
 handleErrors action = do
-  result <- join <$> Common.exhibitExceptions action
+  result <-
+    Common.gatherErrors @Exception.Error
+      (ExceptionError <<< show) identity action
   case result of
+    -- TODO add normal logging
     Left err -> liftEffect $ logShow err
     Right _ -> pure unit
 
@@ -99,29 +103,17 @@ handleErrors action = do
 
 doRunCommand :: Cli.RunOptions -> Aff Unit
 doRunCommand runOptions =
-  handleErrors $ runExceptT do
+  handleErrors do -- $ runExceptT do
+    -- Inside `Except Error Aff Unit` monad...
+    -- but JS exceptions can be raisen - `handleErrors` catches them
     cfgPath <-
       mapExceptT liftEffect
-        $ Common.mergeErrors @Exception.Error
-            (ExceptionError <<< show)
-            (CfgPathError <<< show)
-        $ Cli.getCfgPath runOptions.cfgFilePath
-
-    -- cfgPath <-
-    --   mapExceptT liftEffect
-    --   $ withExceptT CfgPathError
-    --   $ Cli.getCfgPath runOptions.cfgFilePath
+      $ withExceptT CfgPathError
+      $ Cli.getCfgPath runOptions.cfgFilePath
     appSt <-
-      Common.mergeErrors @Exception.Error
-        (ExceptionError <<< show)
-        (AppEnvError <<< show)
+      withExceptT
+      (AppEnvError <<< show)
       $ AppState.newEnv cfgPath
-
-    -- appSt <-
-    --   withExceptT
-    --   (AppEnvError <<< show)
-    --   $ AppState.newEnv cfgPath
-
     liftEffect $ serve
       { port: Conv.conv' @Int
             $ (unwrap (unwrap appSt).cfg).webPort
@@ -139,7 +131,7 @@ doRunCommand runOptions =
 
 doInitCommand :: Cli.InitOptions -> Aff Unit
 doInitCommand initOptions =
-  handleErrors $ runExceptT do
+  handleErrors do
     (initDir :: AbsDir) <- liftEffect $ Cli.getInitDir $ initOptions.initDir
     cfgPath <-
       mapExceptT liftEffect

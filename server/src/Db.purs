@@ -16,13 +16,17 @@ import Data.Bifunctor (lmap, rmap, bimap)
 import Common as Common
 
 
-data Error1
-  = DbExecError String
+data Error
+  = QueryError String
+  | CommitError String
+  | RollbackError String
   | ExceptionError String
 
 
-instance Show Error1 where
-  show (DbExecError s) = "ExecError: " <> s
+instance Show Error where
+  show (QueryError s) = "ExecError: " <> s
+  show (CommitError s) = "CommitError: " <> s
+  show (RollbackError s) = "RollbackError: " <> s
   show (ExceptionError s) = "ExceptionError: " <> s
 
 -- class ExposeException m n e where
@@ -32,7 +36,7 @@ instance Show Error1 where
 --   exposeException action = do
 --     res <- join <$> try $ runExceptT action
 --     case res of
---       Left e -> throwError $ DbExecError $ show e
+--       Left e -> throwError $ QueryError $ show e
 --       Right r -> pure r
 
 -- class Monad m <= MonadDb where
@@ -64,24 +68,18 @@ withTransaction db action = do
   SQLite.exec db "BEGIN TRANSACTION;"
   ExceptT do
     -- in Effect:
-    (aaa :: Either Error1 a) <-
+    (aaa :: Either Error a) <-
       Common.gatherErrors @Exception.Error
-        (ExceptionError <<< show) -- :: Exception.Error -> Error1)
-        (DbExecError <<< show)
+        (ExceptionError <<< show) -- :: Exception.Error -> Error)
+        (QueryError <<< show)
         action
 
-    (aaa1 :: Either Error1 a) <-
-        join
-          <$> lmap (ExceptionError <<< show)
-          <$> (try
-                 $ lmap (DbExecError <<< show)
-                   <$> runExceptT action)
     outcome <- try (runExceptT action)
     -- let
     --   -- Effect (Either ..Error (Either SQLiteError a0))
     --   (aaa :: ?_)
     --       =
-    --         -- bimap (ExceptionError <<< show) (DbExecError <<< show)
+    --         -- bimap (ExceptionError <<< show) (QueryError <<< show)
     --         (try $ runExceptT action)
     case outcome of
       Left exception -> do
