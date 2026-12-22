@@ -101,21 +101,26 @@ doRunCommand :: Cli.RunOptions -> Aff Unit
 doRunCommand runOptions =
   handleErrors $ runExceptT do
     cfgPath <-
-          mapExceptT liftEffect
-            $ Common.mergeErrors @Exception.Error
-                (ExceptionError <<< show)
-                (CfgPathError <<< show)
-            $ Cli.getCfgPath runOptions.cfgFilePath
+      mapExceptT liftEffect
+        $ Common.mergeErrors @Exception.Error
+            (ExceptionError <<< show)
+            (CfgPathError <<< show)
+        $ Cli.getCfgPath runOptions.cfgFilePath
 
     -- cfgPath <-
     --   mapExceptT liftEffect
     --   $ withExceptT CfgPathError
     --   $ Cli.getCfgPath runOptions.cfgFilePath
-
     appSt <-
-      withExceptT
-      (AppEnvError <<< show)
+      Common.mergeErrors @Exception.Error
+        (ExceptionError <<< show)
+        (AppEnvError <<< show)
       $ AppState.newEnv cfgPath
+
+    -- appSt <-
+    --   withExceptT
+    --   (AppEnvError <<< show)
+    --   $ AppState.newEnv cfgPath
 
     liftEffect $ serve
       { port: Conv.conv' @Int
