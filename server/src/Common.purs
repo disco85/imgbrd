@@ -5,8 +5,12 @@ import Prelude
 import Effect (Effect)
 import Effect.Now as Now
 import Effect.Exception (error)
+import Effect.Exception as Exception
+import Effect.Aff (Aff, attempt)
 import Foreign as Foreign
-import Control.Monad.Error.Class (throwError)
+import Control.Monad.Error.Class (throwError, try)
+import Data.Bifunctor (lmap)
+import Data.Either (Either(..))
 import Data.DateTime.Instant (unInstant)
 import Data.Int (ceil, toNumber)
 import Data.Maybe (Maybe(..), maybe)
@@ -167,3 +171,15 @@ getCwd = do
 
 -- |Path to cfg file
 type CfgPath = SandboxedPath Abs File
+
+
+-- |Exhibits, seizes and makes exceptions explicit as `Either` -
+-- |actually it is universal `try`|`attempt`
+class ExhibitExceptions m e where
+  exhibitExceptions :: forall a. m a -> m (Either e a)
+
+instance ExhibitExceptions Aff Exception.Error where
+  exhibitExceptions = attempt
+
+instance ExhibitExceptions Effect Exception.Error where
+  exhibitExceptions = Exception.try

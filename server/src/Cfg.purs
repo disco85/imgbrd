@@ -74,7 +74,8 @@ readCfg cfgFilePath = do
 
 writeCfg :: Cfg -> Common.CfgPath -> ExceptT Error Aff Unit
 writeCfg cfg cfgFilePath = do
-  writeResult <- lift
+  writeResult <-
+    lift
     -- `try` turns exceptions into `Either <SomeException> a`,
     -- I analyze this Either in `case ...` converting the
     -- exception into string with `message`:

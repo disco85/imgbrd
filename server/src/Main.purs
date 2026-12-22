@@ -5,18 +5,19 @@ import Data.Either (Either(..))
 import Data.Maybe (Maybe(..), maybe)
 import Data.Newtype (unwrap)
 import Data.Functor (void)
+import Data.Bifunctor (lmap)
 import Data.Tuple (Tuple(..))
 import Data.Tuple.Nested ((/\))
 import HTTPurple
 import Control.Monad.Except.Trans
   (runExceptT, except, withExceptT, mapExceptT, ExceptT)
-import Control.Monad.Error.Class (throwError)
+import Control.Monad.Error.Class (throwError, try)
 import Control.Monad.Trans.Class (lift)
 import Effect (Effect)
-import Effect.Aff (Aff, launchAff_)
+import Effect.Aff (Aff, launchAff_, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
 import Effect.Console (logShow, log)
-import Effect.Exception (error)
+import Effect.Exception as Exception
 import Pathy (AnyFile, AbsFile, AbsDir, sandbox, rootDir, (</>))
 import LinkPreview as LinkPreview
 import AppState as AppState
@@ -33,11 +34,13 @@ data Error
   = CfgPathError String
   | WriteCfgError String
   | AppEnvError String
+  | ExceptionError String
 
 instance Show Error where
   show (CfgPathError s) = "CfgPathError: " <> s
   show (WriteCfgError s) = "WriteCfgError: " <> s
   show (AppEnvError s) = "AppEnvError: " <> s
+  show (ExceptionError s) = "ExceptionError: " <> s
 
 
 data Route = Hello String
@@ -69,19 +72,39 @@ dispatchCli = do
     Cli.Run args -> launchAff_ $ doRunCommand args
 
 --TODO rename cfgFilePath to cfgPath everywhere
---TODO catch all exceptions and convert them to SystemError (add such)
+
+instance Common.ExhibitExceptions Aff Error where
+  exhibitExceptions =
+    -- the same as (having an arg `action`):
+    -- do
+    --   eitherResult <- attempt action
+    --   pure $ lmap (ExceptionError <<< show) eitherResult
+    map (lmap $ ExceptionError <<< show) <<< attempt
+
+-- instance Common.ExhibitExceptions Effect Error where
+--   exhibitExceptions = map (lmap $ ExceptionError <<< show) <<< Exception.try
 
 -- |Common processing of application errors
 handleErrors
-  :: forall a m
-   . MonadEffect m
-  => m (Either Error a)
-  -> m Unit
-handleErrors mresult = do
-  result <- mresult
+  :: forall a
+   . Aff (Either Error a)
+  -> Aff Unit
+handleErrors action = do
+  result <- join <$> Common.exhibitExceptions action
   case result of
     Left err -> liftEffect $ logShow err
     Right _ -> pure unit
+
+-- handleErrors
+--   :: forall a m
+--    . MonadEffect m
+--   => m (Either Error a)
+--   -> m Unit
+-- handleErrors action = do
+--   result <- action
+--   case result of
+--     Left err -> liftEffect $ logShow err
+--     Right _ -> pure unit
 
 
 doRunCommand :: Cli.RunOptions -> Aff Unit
