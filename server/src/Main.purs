@@ -102,10 +102,15 @@ doRunCommand runOptions =
   handleErrors $ runExceptT do
     cfgPath <-
           mapExceptT liftEffect
-          (Common.mergeErrors
-            (ExceptionError <<< show)
-            (CfgPathError <<< show)
-          $ Cli.getCfgPath runOptions.cfgFilePath)
+          $ (Common.mergeErrors @Exception.Error
+               (ExceptionError <<< show)
+               (CfgPathError <<< show)
+             $ Cli.getCfgPath runOptions.cfgFilePath)
+
+    -- cfgPath <-
+    --   mapExceptT liftEffect
+    --   $ withExceptT CfgPathError
+    --   $ Cli.getCfgPath runOptions.cfgFilePath
 
     appSt <-
       withExceptT

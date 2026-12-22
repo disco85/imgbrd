@@ -7,6 +7,7 @@ import Control.Monad.Except
   (ExceptT(..), throwError, lift, runExceptT, withExceptT, mapExceptT, except)
 import Control.Monad.Error.Class
   (liftEither, try, class MonadThrow, class MonadError)
+import Effect.Exception as Exception
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
@@ -15,12 +16,12 @@ import Data.Bifunctor (lmap, rmap, bimap)
 import Common as Common
 
 
-data Error
+data Error1
   = DbExecError String
   | ExceptionError String
 
 
-instance Show Error where
+instance Show Error1 where
   show (DbExecError s) = "ExecError: " <> s
   show (ExceptionError s) = "ExceptionError: " <> s
 
@@ -63,13 +64,13 @@ withTransaction db action = do
   SQLite.exec db "BEGIN TRANSACTION;"
   ExceptT do
     -- in Effect:
-    (aaa :: Either Error a) <-
-      Common.gatherErrors
-        (ExceptionError <<< show)
+    (aaa :: Either Error1 a) <-
+      Common.gatherErrors @Exception.Error
+        (ExceptionError <<< show) -- :: Exception.Error -> Error1)
         (DbExecError <<< show)
         action
 
-    (aaa1 :: Either Error a) <-
+    (aaa1 :: Either Error1 a) <-
         join
           <$> lmap (ExceptionError <<< show)
           <$> (try

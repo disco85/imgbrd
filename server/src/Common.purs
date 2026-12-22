@@ -195,7 +195,7 @@ instance ExhibitExceptions Effect Exception.Error where
 -- |`mapException` which can be `YourErrorTerm <<< show` if the term is
 -- |`YourErrorTerm String` and Left-like errors by `mapError`
 gatherErrors
-  :: forall x e1 m a e
+  :: forall @x @e1 @e @m @a
    . ExhibitExceptions m x
   => Monad m
   => (x -> e)
@@ -212,7 +212,7 @@ gatherErrors mapException mapError action =
 -- |under `ExceptT` collecting exceptions as `e` too
 -- |(thanks to `mapException` mapper)
 mergeErrors
-  :: forall x e1 m a e
+  :: forall @x @e1 @e @m @a
    . ExhibitExceptions m x
   => Monad m
   => (x -> e)
