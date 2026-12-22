@@ -95,16 +95,6 @@ handleErrors action = do
     Left err -> liftEffect $ logShow err
     Right _ -> pure unit
 
--- handleErrors
---   :: forall a m
---    . MonadEffect m
---   => m (Either Error a)
---   -> m Unit
--- handleErrors action = do
---   result <- action
---   case result of
---     Left err -> liftEffect $ logShow err
---     Right _ -> pure unit
 
 
 doRunCommand :: Cli.RunOptions -> Aff Unit
