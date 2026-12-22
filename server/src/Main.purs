@@ -11,7 +11,7 @@ import Data.Tuple.Nested ((/\))
 import HTTPurple
 import Control.Monad.Except.Trans
   (runExceptT, except, withExceptT, mapExceptT, ExceptT)
-import Control.Monad.Error.Class (throwError, try)
+import Control.Monad.Error.Class (throwError, try, liftEither)
 import Control.Monad.Trans.Class (lift)
 import Effect (Effect)
 import Effect.Aff (Aff, launchAff_, attempt)
@@ -101,9 +101,11 @@ doRunCommand :: Cli.RunOptions -> Aff Unit
 doRunCommand runOptions =
   handleErrors $ runExceptT do
     cfgPath <-
-      mapExceptT liftEffect
-      $ withExceptT CfgPathError
-      $ Cli.getCfgPath runOptions.cfgFilePath
+          mapExceptT liftEffect
+          (Common.mergeErrors
+            (ExceptionError <<< show)
+            (CfgPathError <<< show)
+          $ Cli.getCfgPath runOptions.cfgFilePath)
 
     appSt <-
       withExceptT

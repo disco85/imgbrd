@@ -9,8 +9,10 @@ import Effect.Exception as Exception
 import Effect.Aff (Aff)
 import Effect.Aff as Aff
 import Foreign as Foreign
-import Control.Monad.Error.Class (throwError, try, class MonadError)
-import Control.Monad.Except (ExceptT(..), runExceptT)
+import Control.Monad.Error.Class
+  (throwError, try, class MonadError, liftEither)
+import Control.Monad.Except
+  (ExceptT(..), runExceptT, except)
 import Data.Bifunctor (lmap, bimap)
 import Data.Either (Either(..))
 import Data.DateTime.Instant (unInstant)
@@ -194,11 +196,28 @@ instance ExhibitExceptions Effect Exception.Error where
 -- |`YourErrorTerm String` and Left-like errors by `mapError`
 gatherErrors
   :: forall x e1 m a e
-   . MonadError x m
-  => ExhibitExceptions m x
+   . ExhibitExceptions m x
   => Monad m
-  => (x -> e) -> (e1 -> e) -> ExceptT e1 m a -> m (Either e a)
+  => (x -> e)
+  -> (e1 -> e)
+  -> ExceptT e1 m a
+  -> m (Either e a)
 gatherErrors mapException mapError action =
   join
   <$> bimap mapException (lmap $ mapError)
   <$> (exhibitExceptions $ runExceptT action)
+
+
+-- |Like `gatherErrors` but returns a computation
+-- |under `ExceptT` collecting exceptions as `e` too
+-- |(thanks to `mapException` mapper)
+mergeErrors
+  :: forall x e1 m a e
+   . ExhibitExceptions m x
+  => Monad m
+  => (x -> e)
+  -> (e1 -> e)
+  -> ExceptT e1 m a
+  -> ExceptT e m a
+mergeErrors mapException mapError action =
+  ExceptT $ gatherErrors mapException mapError action
