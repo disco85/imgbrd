@@ -56,11 +56,12 @@ instance Show Error where
 -- |connection as if it were in a clean state. It might want to
 -- |DISCARD or RESET THE CONNECTION after a ROLLBACK failure.
 withTransaction
-  :: forall a.
-     SQLite.DB
+  :: forall a
+   . SQLite.DB
   -> ExceptT SQLite.SQLiteError Effect a
   -> ExceptT Error Effect a
 withTransaction db action = ExceptT do
+  -- Inside `Effect (Either Error a)`...
   beginResult <-
     Common.gatherErrors @Exception.Error
       (BeginError <<< show)
@@ -77,24 +78,9 @@ withTransaction db action = ExceptT do
           action
 
       case queryResult of
-        Left queryError -> do
-
-          rollbackResult <-
-            Common.gatherErrors @Exception.Error
-              (\e -> RollbackError
-                {originalError: queryError
-                ,rollbackError: show e})
-              (\e -> RollbackError
-                {originalError: queryError
-                ,rollbackError: show e})
-              $ SQLite.exec db "ROLLBACK;"
-
-          pure $ Left case rollbackResult of
-            Left rollbackError -> rollbackError
-            Right _ -> queryError
-
+        Left queryError ->
+          rollback db queryError
         Right r -> do
-
           commitResult <-
             Common.gatherErrors @Exception.Error
               (CommitError <<< show)
@@ -102,20 +88,26 @@ withTransaction db action = ExceptT do
               $ SQLite.exec db "COMMIT;"
 
           case commitResult of
-
-            Left commitError -> do
-              rollbackResult <-
-                Common.gatherErrors @Exception.Error
-                  (\e -> RollbackError
-                    {originalError: commitError
-                    ,rollbackError: show e})
-                  (\e -> RollbackError
-                    {originalError: commitError
-                    ,rollbackError: show e})
-                  $ SQLite.exec db "ROLLBACK;"
-
-              pure $ Left case rollbackResult of
-                Left rollbackError -> rollbackError
-                Right _ -> commitError
-
+            Left commitError ->
+              rollback db commitError
             Right _ -> pure $ Right r
+
+
+-- |Helper-functions doing ROLLBACK of a transaction. Can be used in
+-- |where any `a` as a result is expected: it returns only Left-case
+-- |with the `originalError` or `rollbackError`
+rollback :: forall a. SQLite.DB -> Error -> Effect (Either Error a)
+rollback db originalError = do
+  rollbackResult <-
+    Common.gatherErrors @Exception.Error
+      (\e -> RollbackError
+        {originalError: originalError
+        ,rollbackError: show e})
+      (\e -> RollbackError
+        {originalError: originalError
+        ,rollbackError: show e})
+      $ SQLite.exec db "ROLLBACK;"
+
+  pure $ Left case rollbackResult of
+    Left rollbackError -> rollbackError
+    Right _ -> originalError
