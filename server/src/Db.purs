@@ -62,7 +62,7 @@ withTransaction
   -> ExceptT Error Effect a
 withTransaction db action = ExceptT do
   beginResult <-
-    Common.gatherErrors @Exception.Error @_ @_ @_ @Unit
+    Common.gatherErrors @Exception.Error
       (BeginError <<< show)
       (BeginError <<< show)
       $ SQLite.exec db "BEGIN TRANSACTION;"
@@ -119,25 +119,3 @@ withTransaction db action = ExceptT do
                 Right _ -> commitError
 
             Right _ -> pure $ Right r
-
-    -- outcome <- try (runExceptT action)
-    -- case outcome of
-    --   Left exception -> do
-    --     -- Best-effort rollback.
-    --     _ <- try (runExceptT (SQLite.exec db "ROLLBACK;"))
-    --     -- Preserve the original runtime exception.
-    --     throwError exception
-    --   Right (Left err) -> do
-    --     _ <- try (runExceptT (SQLite.exec db "ROLLBACK;"))
-    --     pure (Left err)
-    --   Right (Right value) -> do
-    --     commit <- try (runExceptT (SQLite.exec db "COMMIT;"))
-    --     case commit of
-    --       Left exception -> do
-    --         _ <- try (runExceptT (SQLite.exec db "ROLLBACK;"))
-    --         throwError exception
-    --       Right (Left err) -> do
-    --         _ <- try (runExceptT (SQLite.exec db "ROLLBACK;"))
-    --         pure (Left err)
-    --       Right (Right _) ->
-    --         pure (Right value)
