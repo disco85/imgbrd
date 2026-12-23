@@ -32,7 +32,7 @@ instance Show Error where
   show (BeginError s) = "BeginError: " <> s
   show (CommitError s) = "CommitError: " <> s
   show (RollbackError r)
-    = "RollbackError: " <> r.rollbackError <> " after failed SQL query error: "
+    = "RollbackError: " <> r.rollbackError <> " after: "
    <> show r.originalError
   -- show (ExceptionError s) = "ExceptionError: " <> s
 
@@ -43,8 +43,18 @@ instance Show Error where
 
 -- |Executes some SQL query `action` of type `ExceptT Error ...`
 -- |within a transaction. It does not allow nested transactions:
--- |the result is unidentified. For nesting SAVEPOINT should be
--- |implemented, see: https://www.sqlite.org/lang_savepoint.html
+-- |the result is unidentified (the second BEGIN will fail if a
+-- |transaction is already active). For nesting SAVEPOINT should
+-- |be implemented, see: https://www.sqlite.org/lang_savepoint.html
+-- |
+-- |Another special case:
+-- | 1. Query fails.
+-- | 2. Rollback fails.
+-- | 3. Your function returns RollbackError.
+-- |The connection might still have an ACTIVE transaction.
+-- |This means the caller should not blindly continue using the
+-- |connection as if it were in a clean state. It might want to
+-- |DISCARD or RESET THE CONNECTION after a ROLLBACK failure.
 withTransaction
   :: forall a.
      SQLite.DB
