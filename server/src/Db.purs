@@ -21,7 +21,9 @@ data Error
   --|Begin transaction error
   | BeginError String
   | CommitError String
-  | RollbackError { queryError :: String, rollbackError :: String }
+  | RollbackError
+      { queryError :: String
+      , rollbackError :: String }
   | ExceptionError String
 
 
@@ -45,34 +47,60 @@ withTransaction
   -> ExceptT SQLite.SQLiteError Effect a
   -> ExceptT Error Effect a
 withTransaction db action = ExceptT do
-  void $ Common.gatherErrors @Exception.Error @_ @_ @_ @Unit
-    (ExceptionError <<< show)
-    (BeginError <<< show)
-    $ SQLite.exec db "BEGIN TRANSACTION;"
-
-  -- in Effect:
-  (queryResult :: Either Error a) <-
-    Common.gatherErrors @Exception.Error
+  beginResult <-
+    Common.gatherErrors @Exception.Error @_ @_ @_ @Unit
       (ExceptionError <<< show)
-      (QueryError <<< show)
-      action
+      (BeginError <<< show)
+      $ SQLite.exec db "BEGIN TRANSACTION;"
+  case beginResult of
+    Left beginError -> pure $ Left beginError
+    Right _ -> do
 
-  case queryResult of
-    Left queryError -> do
-
-      rollbackResult <-
+      (queryResult :: Either Error a) <-
         Common.gatherErrors @Exception.Error
           (ExceptionError <<< show)
-          (\e -> RollbackError
-            {queryError: show queryError
-            ,rollbackError: show e})
-          $ SQLite.exec db "ROLLBACK;"
+          (QueryError <<< show)
+          action
 
-      pure $ Left case rollbackResult of
-        Left rollbackError -> rollbackError
-        Right _ -> queryError
+      case queryResult of
+        Left queryError -> do
 
-    Right r -> pure $ Right r
+          rollbackResult <-
+            Common.gatherErrors @Exception.Error
+              (ExceptionError <<< show)
+              (\e -> RollbackError
+                {queryError: show queryError
+                ,rollbackError: show e})
+              $ SQLite.exec db "ROLLBACK;"
+
+          pure $ Left case rollbackResult of
+            Left rollbackError -> rollbackError
+            Right _ -> queryError
+
+        Right r -> do
+
+          commitResult <-
+            Common.gatherErrors @Exception.Error
+              (ExceptionError <<< show)
+              (CommitError <<< show)
+              $ SQLite.exec db "COMMIT;"
+
+          case commitResult of
+
+            Left commitError -> do
+              rollbackResult <-
+                Common.gatherErrors @Exception.Error
+                  (ExceptionError <<< show)
+                  (\e -> RollbackError
+                    {queryError: show commitError
+                    ,rollbackError: show e})
+                  $ SQLite.exec db "ROLLBACK;"
+
+              pure $ Left case rollbackResult of
+                Left rollbackError -> rollbackError
+                Right _ -> commitError
+
+            Right _ -> pure $ Right r
 
     -- outcome <- try (runExceptT action)
     -- case outcome of
