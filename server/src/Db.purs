@@ -22,9 +22,9 @@ data Error
   | BeginError String
   | CommitError String
   | RollbackError
-      { queryError :: String
+      { originalError :: Error
       , rollbackError :: String }
-  | ExceptionError String
+  -- | ExceptionError String
 
 
 instance Show Error where
@@ -33,14 +33,18 @@ instance Show Error where
   show (CommitError s) = "CommitError: " <> s
   show (RollbackError r)
     = "RollbackError: " <> r.rollbackError <> " after failed SQL query error: "
-   <> r.queryError
-  show (ExceptionError s) = "ExceptionError: " <> s
+   <> show r.originalError
+  -- show (ExceptionError s) = "ExceptionError: " <> s
 
 
 -- class Monad m <= MonadDb where
 --   open
 
 
+-- |Executes some SQL query `action` of type `ExceptT Error ...`
+-- |within a transaction. It does not allow nested transactions:
+-- |the result is unidentified. For nesting SAVEPOINT should be
+-- |implemented, see: https://www.sqlite.org/lang_savepoint.html
 withTransaction
   :: forall a.
      SQLite.DB
@@ -49,7 +53,7 @@ withTransaction
 withTransaction db action = ExceptT do
   beginResult <-
     Common.gatherErrors @Exception.Error @_ @_ @_ @Unit
-      (ExceptionError <<< show)
+      (BeginError <<< show)
       (BeginError <<< show)
       $ SQLite.exec db "BEGIN TRANSACTION;"
   case beginResult of
@@ -58,7 +62,7 @@ withTransaction db action = ExceptT do
 
       (queryResult :: Either Error a) <-
         Common.gatherErrors @Exception.Error
-          (ExceptionError <<< show)
+          (QueryError <<< show)
           (QueryError <<< show)
           action
 
@@ -67,9 +71,11 @@ withTransaction db action = ExceptT do
 
           rollbackResult <-
             Common.gatherErrors @Exception.Error
-              (ExceptionError <<< show)
               (\e -> RollbackError
-                {queryError: show queryError
+                {originalError: queryError
+                ,rollbackError: show e})
+              (\e -> RollbackError
+                {originalError: queryError
                 ,rollbackError: show e})
               $ SQLite.exec db "ROLLBACK;"
 
@@ -81,7 +87,7 @@ withTransaction db action = ExceptT do
 
           commitResult <-
             Common.gatherErrors @Exception.Error
-              (ExceptionError <<< show)
+              (CommitError <<< show)
               (CommitError <<< show)
               $ SQLite.exec db "COMMIT;"
 
@@ -90,9 +96,11 @@ withTransaction db action = ExceptT do
             Left commitError -> do
               rollbackResult <-
                 Common.gatherErrors @Exception.Error
-                  (ExceptionError <<< show)
                   (\e -> RollbackError
-                    {queryError: show commitError
+                    {originalError: commitError
+                    ,rollbackError: show e})
+                  (\e -> RollbackError
+                    {originalError: commitError
                     ,rollbackError: show e})
                   $ SQLite.exec db "ROLLBACK;"
 
