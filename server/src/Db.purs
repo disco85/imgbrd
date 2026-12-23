@@ -18,6 +18,8 @@ import Common as Common
 
 data Error
   = QueryError String
+  --|Begin transaction error
+  | BeginError String
   | CommitError String
   | RollbackError { queryError :: String, rollbackError :: String }
   | ExceptionError String
@@ -25,6 +27,7 @@ data Error
 
 instance Show Error where
   show (QueryError s) = "ExecError: " <> s
+  show (BeginError s) = "BeginError: " <> s
   show (CommitError s) = "CommitError: " <> s
   show (RollbackError r)
     = "RollbackError: " <> r.rollbackError <> " after failed SQL query error: "
@@ -40,40 +43,36 @@ withTransaction
   :: forall a.
      SQLite.DB
   -> ExceptT SQLite.SQLiteError Effect a
-  -> ExceptT SQLite.SQLiteError Effect a
-withTransaction db action = do
-  SQLite.exec db "BEGIN TRANSACTION;"
+  -> ExceptT Error Effect a
+withTransaction db action = ExceptT do
+  void $ Common.gatherErrors @Exception.Error @_ @_ @_ @Unit
+    (ExceptionError <<< show)
+    (BeginError <<< show)
+    $ SQLite.exec db "BEGIN TRANSACTION;"
 
-  ExceptT do
-    -- in Effect:
-    (queryResult :: Either Error a) <-
-      Common.gatherErrors @Exception.Error
-        (ExceptionError <<< show)
-        (QueryError <<< show)
-        action
+  -- in Effect:
+  (queryResult :: Either Error a) <-
+    Common.gatherErrors @Exception.Error
+      (ExceptionError <<< show)
+      (QueryError <<< show)
+      action
 
-    case queryResult of
-      Left queryError -> do
+  case queryResult of
+    Left queryError -> do
 
-        rollbackResult <-
-          Common.gatherErrors @Exception.Error
-            (ExceptionError <<< show)
-            (\e -> RollbackError
-              {queryError: show queryError
-              ,rollbackError: show e})
-            $ SQLite.exec db "ROLLBACK;"
+      rollbackResult <-
+        Common.gatherErrors @Exception.Error
+          (ExceptionError <<< show)
+          (\e -> RollbackError
+            {queryError: show queryError
+            ,rollbackError: show e})
+          $ SQLite.exec db "ROLLBACK;"
 
-        case rollbackResult of
-          Left rollbackError ->
-            throwError
-              $ Exception.error
-              $ show rollbackError
-          Right _ ->
-            throwError
-              $ Exception.error
-              $ show queryError
+      pure $ Left case rollbackResult of
+        Left rollbackError -> rollbackError
+        Right _ -> queryError
 
-      Right r -> pure $ Right r
+    Right r -> pure $ Right r
 
     -- outcome <- try (runExceptT action)
     -- case outcome of
