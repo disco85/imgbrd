@@ -7,7 +7,8 @@ import Control.Monad.Except
   (ExceptT(..), throwError, lift, runExceptT, withExceptT, mapExceptT, except)
 import Control.Monad.Error.Class
   (liftEither, try, class MonadThrow, class MonadError)
-import Control.Monad.State.Trans (StateT(..))
+import Control.Monad.State.Trans
+  (StateT(..), class MonadState, get, put)
 import Effect.Exception as Exception
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
@@ -128,19 +129,63 @@ rollback originalError = do
 
 
 
-data Connection db
+data Reconnectable db
   = Disconnected
-  | Connected db
-  | BrokenConnection db
+  | Connected
+    { connection    :: db
+    , reconnections :: Int
+    }
+  | BrokenConnection
+    { connection    :: db
+    , reason        :: String
+    , reconnections :: Int
+    }
+
+newtype DbM conn a = DbM (StateT conn Effect a)
+-- type SQLiteDbM a = DbM (Reconnectable SQLite.DB) a
+derive newtype instance Functor (DbM conn)
+
+derive newtype instance Apply (DbM conn)
+derive newtype instance Applicative (DbM conn)
+derive newtype instance Bind (DbM conn)
+derive newtype instance Monad (DbM conn)
+derive newtype instance MonadState conn (DbM conn)
+-- XXX we need this instance, bcs we can use `SQLite.exec` inside
+-- `MonadQuery e m` (in its `execQuery_`) but the type of `exec` is
+--   :: forall m. MonadEffect m
+--   => SQLite.DB -> String -> ExceptT SQLite.SQLiteError m Unit
+-- Our `MonadQuery .. (DbM (Reconnectable SQLite.DB))` instance
+-- has this `m`, it is `(DbM (Reconnectable SQLite.DB))`. `SQLite.exec`
+-- can be called in MonadQuery's `execQuery_`: return types are same:
+--   ExceptT e m Unit
+-- `m` is fixed/declared in the instance:
+--   (DbM (Reconnectable SQLite.DB))
+-- `e` is `SQLiteError` in `exec` and instance's types,
+-- so fine. But `SQlite.exec` requires `m` to be `MonadEffect` !
+-- So, we derive `MonadEffect` for `Dbm conn`. It is read as:
+-- >   FOR EVERY TYPE conn, DbM conn HAS A MonadEffect INSTANCE.
+-- Ie, `DbM Int`, `DbM Unit`, etc are `MonadEffect` instances, ie,
+-- you can use methods of this monad/type-class:
+derive newtype instance MonadEffect (DbM conn)
+
+-- Conceptually (w/o `newtypes`):
+-- conn -> Effect (Tuple (Either e a) conn)
+instance
+  MonadQuery
+  SQLite.SQLiteError
+  (DbM (Reconnectable SQLite.DB)) where
+  execQuery_ sql = do
+    reconn <- lift get
+    case reconn of
+      Disconnected -> pure unit
+      Connected args -> SQLite.exec args.connection sql
+      BrokenConnection args -> pure unit
 
 
-newtype DbM db a = DbM (StateT (Connection db) Effect a)
-type SQLiteDbM a = DbM SQLite.DB
-
--- TODO instance for MonadDb
--- instance MonadTransaction SQLite.SQLError Effect where
---   execQuery =
-
+-- class Monad m <= MonadDbConnection db m where
+--   getConnection :: ExceptT DbError m db
+--   reconnect :: ExceptT DbError m Unit
+--   discardConnection :: m Unit
 
 
 -- invalidateConnection — mark unusable and attempt to close.
