@@ -205,7 +205,7 @@ type AllClientWindows =
 -- |and tasks but tbh I don't expect this data to be small - but its modification will need
 -- |to be atomic (transaction like, so to avoid race with a modification the same gotten data
 -- |by different nodes/processes)
-class Monad m <= MonadStorage m where
+class MonadStorage m where
   readAllClientWindows   :: m AllClientWindowsContainer
   readOptions            :: m Options
   modifyAllClientWindows :: (AllClientWindowsContainer -> AllClientWindowsContainer) -> m Unit

@@ -108,12 +108,12 @@ doRunCommand runOptions =
     -- but JS exceptions can be raisen - `handleErrors` catches them
     cfgPath <-
       mapExceptT liftEffect
-      $ withExceptT CfgPathError
-      $ Cli.getCfgPath runOptions.cfgFilePath
+        $ withExceptT CfgPathError
+            (Cli.getCfgPath runOptions.cfgFilePath)
     appSt <-
       withExceptT
-      (AppEnvError <<< show)
-      $ AppState.newEnv cfgPath
+        (AppEnvError <<< show)
+        (AppState.newEnv cfgPath)
     liftEffect $ serve
       { port: Conv.conv' @Int
             $ (unwrap (unwrap appSt).cfg).webPort
@@ -135,12 +135,9 @@ doInitCommand initOptions =
     (initDir :: AbsDir) <- liftEffect $ Cli.getInitDir $ initOptions.initDir
     cfgPath <-
       mapExceptT liftEffect
-      $ withExceptT CfgPathError
-      $ Cli.getCfgPath
-      $ Just
-      $ Left
-      $ initDir </> Const.cfgFileName
+        $ withExceptT CfgPathError
+        $ Cli.getCfgPath (Just $ Left $ initDir </> Const.cfgFileName)
 
     withExceptT
       (WriteCfgError <<< show)
-      $ Cfg.writeDefaultCfg cfgPath
+      (Cfg.writeDefaultCfg cfgPath)

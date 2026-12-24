@@ -37,8 +37,18 @@ instance Show Error where
   -- show (ExceptionError s) = "ExceptionError: " <> s
 
 
--- class Monad m <= MonadDb where
---   open
+class
+  ( Show e
+  , Monad m
+  , Common.ExhibitExceptions m Exception.Error
+  )
+  <= MonadBasicDbOps e m where
+    execQuery :: String -> ExceptT e m Unit
+    beginTransaction :: ExceptT e m Unit
+    rollbackTransaction :: ExceptT e m Unit
+    commitTransaction :: ExceptT e m Unit
+
+-- TODO instance for MonadDb
 
 
 -- |Executes some SQL query `action` of type `ExceptT Error ...`
@@ -56,58 +66,72 @@ instance Show Error where
 -- |connection as if it were in a clean state. It might want to
 -- |DISCARD or RESET THE CONNECTION after a ROLLBACK failure.
 withTransaction
-  :: forall a
-   . SQLite.DB
-  -> ExceptT SQLite.SQLiteError Effect a
-  -> ExceptT Error Effect a
-withTransaction db action = ExceptT do
-  -- Inside `Effect (Either Error a)`...
+  :: forall @e @m @a
+   . MonadBasicDbOps e m
+  => ExceptT e m a
+  -> ExceptT Error m a
+withTransaction action = ExceptT do
+  -- Inside `m (Either Error a)`...
   beginResult <-
-    Common.gatherErrors @Exception.Error
+    Common.gatherErrors @Exception.Error @e
       (BeginError <<< show)
       (BeginError <<< show)
-      $ SQLite.exec db "BEGIN TRANSACTION;"
+      $ beginTransaction -- SQLite.exec db "BEGIN TRANSACTION;"
   case beginResult of
     Left beginError -> pure $ Left beginError
     Right _ -> do
 
       (queryResult :: Either Error a) <-
-        Common.gatherErrors @Exception.Error
+        Common.gatherErrors @Exception.Error @e
           (QueryError <<< show)
           (QueryError <<< show)
           action
 
       case queryResult of
         Left queryError ->
-          rollback db queryError
+          rollback @e @m queryError
         Right r -> do
           commitResult <-
-            Common.gatherErrors @Exception.Error
+            Common.gatherErrors @Exception.Error @e
               (CommitError <<< show)
               (CommitError <<< show)
-              $ SQLite.exec db "COMMIT;"
+              $ commitTransaction -- SQLite.exec db "COMMIT;"
 
           case commitResult of
             Left commitError ->
-              rollback db commitError
+              rollback @e @m commitError
             Right _ -> pure $ Right r
 
 
 -- |Helper-functions doing ROLLBACK of a transaction. Can be used in
 -- |where any `a` as a result is expected: it returns only Left-case
 -- |with the `originalError` or `rollbackError`
-rollback :: forall a. SQLite.DB -> Error -> Effect (Either Error a)
-rollback db originalError = do
+rollback
+  :: forall @e @m @a
+   . MonadBasicDbOps e m
+  => Error -> m (Either Error a)
+rollback originalError = do
   rollbackResult <-
-    Common.gatherErrors @Exception.Error
+    Common.gatherErrors @Exception.Error @e
       (\e -> RollbackError
         {originalError: originalError
         ,rollbackError: show e})
       (\e -> RollbackError
         {originalError: originalError
         ,rollbackError: show e})
-      $ SQLite.exec db "ROLLBACK;"
+      $ rollbackTransaction -- SQLite.exec db "ROLLBACK;"
 
   pure $ Left case rollbackResult of
     Left rollbackError -> rollbackError
     Right _ -> originalError
+
+
+
+data DbReconnection
+  = DisconnectedDb
+  | ConnectedDb SQLite.DB
+  | BrokenDb SQLite.DB
+
+-- invalidateConnection — mark unusable and attempt to close.
+-- getConnection — return an existing connection or create one.
+-- openConnection — create and initialize a new connection.
