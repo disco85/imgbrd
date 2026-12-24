@@ -13,10 +13,25 @@ import Effect.Exception as Exception
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
+import Data.Newtype (class Newtype, unwrap)
 import Data.Either (Either(..))
 import Data.Bifunctor (lmap, rmap, bimap)
 import Common as Common
 
+
+
+data SqlFlag
+  = CommitSql
+  | RollbackSql
+  | ExecSql
+  | QuerySql
+
+newtype Sql = Sql
+  { stmt :: String
+  , flag :: SqlFlag
+  }
+
+derive instance Newtype Sql _
 
 data Error
   = QueryError String
@@ -50,7 +65,7 @@ class
     commitTransaction :: ExceptT e m Unit
 
 class MonadQuery e m where
-    execQuery_ :: String -> ExceptT e m Unit
+    execQuery_ :: Sql -> ExceptT e m Unit
 
 
 -- |Executes some SQL query `action` of type `ExceptT Error ...`
@@ -129,16 +144,20 @@ rollback originalError = do
 
 
 
+maxReconnectionTries :: Int
+maxReconnectionTries = 10
+
+
 data Reconnectable db
   = Disconnected
   | Connected
-    { connection    :: db
-    , reconnections :: Int
+    { connection :: db
+    , tries      :: Int
     }
   | BrokenConnection
-    { connection    :: db
-    , reason        :: String
-    , reconnections :: Int
+    { connection :: db
+    , reason     :: String
+    , tries      :: Int
     }
 
 newtype DbM conn a = DbM (StateT conn Effect a)
@@ -165,21 +184,29 @@ derive newtype instance MonadState conn (DbM conn)
 -- So, we derive `MonadEffect` for `Dbm conn`. It is read as:
 -- >   FOR EVERY TYPE conn, DbM conn HAS A MonadEffect INSTANCE.
 -- Ie, `DbM Int`, `DbM Unit`, etc are `MonadEffect` instances, ie,
--- you can use methods of this monad/type-class:
+-- you can use methods of this monad/type-class.
+-- Btw, `DbM` has `Effect` inside, but it is irrelevant
 derive newtype instance MonadEffect (DbM conn)
 
 -- Conceptually (w/o `newtypes`):
--- conn -> Effect (Tuple (Either e a) conn)
+--   conn -> Effect (Tuple (Either e a) conn)
 instance
   MonadQuery
-  SQLite.SQLiteError
-  (DbM (Reconnectable SQLite.DB)) where
-  execQuery_ sql = do
-    reconn <- lift get
-    case reconn of
-      Disconnected -> pure unit
-      Connected args -> SQLite.exec args.connection sql
-      BrokenConnection args -> pure unit
+  Error -- SQLite.SQLiteError
+  (DbM (Reconnectable SQLite.DB))
+  where
+    execQuery_ sql = do
+      reconn <- lift get
+      case reconn of
+        Disconnected -> pure unit
+        Connected args -> do
+          execResult <-
+            Common.gatherErrors show show
+              $ SQLite.exec args.connection (unwrap sql).stmt
+          case execResult of
+            Right _ -> pure unit
+            Left ->
+        BrokenConnection args -> pure unit
 
 
 -- class Monad m <= MonadDbConnection db m where
