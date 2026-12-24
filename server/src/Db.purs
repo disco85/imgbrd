@@ -26,12 +26,22 @@ data SqlFlag
   | ExecSql
   | QuerySql
 
+instance Show SqlFlag where
+  show CommitSql = "C"
+  show RollbackSql = "R"
+  show ExecSql = "E"
+  show QuerySql = "Q"
+
 newtype Sql = Sql
   { stmt :: String
   , flag :: SqlFlag
   }
 
 derive instance Newtype Sql _
+
+instance Show Sql where
+  show (Sql sqlArgs) = "SQL [" <> show sqlArgs.flag <> "] \"" <> sqlArgs.stmt <> "\""
+
 
 data Error
   = QueryError String
@@ -41,6 +51,7 @@ data Error
   | RollbackError
       { originalError :: Error
       , rollbackError :: String }
+  | DisconnectedError
   -- | ExceptionError String
 
 
@@ -51,6 +62,7 @@ instance Show Error where
   show (RollbackError r)
     = "RollbackError: " <> r.rollbackError <> " after: "
    <> show r.originalError
+  show DisconnectedError = "DisconnectedError"
   -- show (ExceptionError s) = "ExceptionError: " <> s
 
 
@@ -192,22 +204,34 @@ derive newtype instance MonadEffect (DbM conn)
 --   conn -> Effect (Tuple (Either e a) conn)
 instance
   MonadQuery
-  Error -- SQLite.SQLiteError
-  (DbM (Reconnectable SQLite.DB))
+    Error -- SQLite.SQLiteError
+    (DbM (Reconnectable SQLite.DB))
   where
-    execQuery_ sql = do
+    execQuery_ sql@(Sql sqlArgs) = do
       reconn <- lift get
       case reconn of
-        Disconnected -> pure unit
-        Connected args -> do
+        Disconnected -> throwError DisconnectedError
+        Connected reconnArgs -> do
           execResult <-
-            Common.gatherErrors show show
-              $ SQLite.exec args.connection (unwrap sql).stmt
+            Common.gatherErrors
+              @Exception.Error @SQLite.SQLiteError
+              (QueryError <<< show)
+              (QueryError <<< show)
+              $ SQLite.exec reconnArgs.connection sqlArgs.stmt
           case execResult of
-            Right _ -> pure unit
-            Left ->
-        BrokenConnection args -> pure unit
-
+            Right _ -> throwError DisconnectedError
+            Left _ ->
+              if reconnArgs.tries + 1 > maxReconnectionTries then
+                throwError DisconnectedError
+              else do
+                lift $ put $ BrokenConnection
+                  { connection: reconnArgs.connection
+                  , reason: "Failed execQuery_: " <> show sql
+                  , tries: reconnArgs.tries + 1
+                  }
+                throwError DisconnectedError
+        BrokenConnection reconnArgs ->
+          throwError DisconnectedError
 
 -- class Monad m <= MonadDbConnection db m where
 --   getConnection :: ExceptT DbError m db
