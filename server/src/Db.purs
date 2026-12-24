@@ -14,6 +14,7 @@ import Effect (Effect)
 import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
 import Data.Newtype (class Newtype, unwrap)
+import Data.Tuple (Tuple(..))
 import Data.Either (Either(..))
 import Data.Bifunctor (lmap, rmap, bimap)
 import Common as Common
@@ -25,6 +26,12 @@ data SqlFlag
   | RollbackSql
   | ExecSql
   | QuerySql
+
+
+sqlBetterToReconnect :: SqlFlag -> Boolean
+sqlBetterToReconnect QuerySql = false
+sqlBetterToReconnect _ = true
+
 
 instance Show SqlFlag where
   show CommitSql = "C"
@@ -52,6 +59,7 @@ data Error
       { originalError :: Error
       , rollbackError :: String }
   | DisconnectedError
+  | ReconnectionsEndError
   -- | ExceptionError String
 
 
@@ -63,6 +71,7 @@ instance Show Error where
     = "RollbackError: " <> r.rollbackError <> " after: "
    <> show r.originalError
   show DisconnectedError = "DisconnectedError"
+  show ReconnectionsEndError = "ReconnectionsEndError"
   -- show (ExceptionError s) = "ExceptionError: " <> s
 
 
@@ -78,7 +87,16 @@ class
 
 class MonadQuery e m where
     execQuery_ :: Sql -> ExceptT e m Unit
+    -- execQuery
+    --   :: forall a
+    --    . DecodeRow a
+    --   => Sql
+    --   -> ExceptT e m (Array a)
 
+-- class Monad m <= MonadConnection m where
+--   ensureConnected :: ExceptT DbError m Unit
+
+-- TODO DbM will implement all these Monad*
 
 -- |Executes some SQL query `action` of type `ExceptT Error ...`
 -- |within a transaction. It does not allow nested transactions:
@@ -118,7 +136,7 @@ withTransaction action = ExceptT do
 
       case queryResult of
         Left queryError ->
-          rollback @e @m queryError
+          callRollbackTransaction @e @m queryError
         Right r -> do
           commitResult <-
             Common.gatherErrors @Exception.Error @e
@@ -128,18 +146,18 @@ withTransaction action = ExceptT do
 
           case commitResult of
             Left commitError ->
-              rollback @e @m commitError
+              callRollbackTransaction @e @m commitError
             Right _ -> pure $ Right r
 
 
 -- |Helper-functions doing ROLLBACK of a transaction. Can be used in
 -- |where any `a` as a result is expected: it returns only Left-case
 -- |with the `originalError` or `rollbackError`
-rollback
+callRollbackTransaction
   :: forall @e @m @a
    . MonadTransaction e m
   => Error -> m (Either Error a)
-rollback originalError = do
+callRollbackTransaction originalError = do
   rollbackResult <-
     Common.gatherErrors @Exception.Error @e
       (\e -> RollbackError
@@ -197,14 +215,42 @@ derive newtype instance MonadState conn (DbM conn)
 -- >   FOR EVERY TYPE conn, DbM conn HAS A MonadEffect INSTANCE.
 -- Ie, `DbM Int`, `DbM Unit`, etc are `MonadEffect` instances, ie,
 -- you can use methods of this monad/type-class.
--- Btw, `DbM` has `Effect` inside, but it is irrelevant
+-- Btw, `DbM` has `Effect` inside, but it is irrelevant:
 derive newtype instance MonadEffect (DbM conn)
+
+-- I need this instance to use `Common.gatherErrors` inside
+-- `execQuery_`. Well, I will `lift` it there: from DbM... to
+-- (ExceptT Error (DbM (Reconnectable DB))) - the type of
+-- do-block inside `execQuery_`. How to write it -
+-- exhibitExceptions's arg is `DbM (StateT conn Effect a)`,
+-- and `StateT` is function :: conn -> Effect a , under
+-- `StateT` constructor. The function can fail, so we write
+-- our own function (under StateT + DbM), which will call
+-- the original function: \state -> ... (action state),
+-- where `state` is `conn`. And we catch errors of the called
+-- original function with `try`, process them and put into
+-- the state `Left err|Rigth a`.
+-- XXX it is for any `conn`, ie, `DbM anything`
+instance
+  Common.ExhibitExceptions
+    (DbM conn)
+    Exception.Error
+  where
+    exhibitExceptions (DbM (StateT action)) =
+      DbM $ StateT \state -> do
+        result <- Exception.try (action state)
+        pure case result of
+          Left err ->
+            Tuple (Left err) state
+
+          Right (Tuple a newState) ->
+            Tuple (Right a) newState
 
 -- Conceptually (w/o `newtypes`):
 --   conn -> Effect (Tuple (Either e a) conn)
 instance
   MonadQuery
-    Error -- SQLite.SQLiteError
+    Error
     (DbM (Reconnectable SQLite.DB))
   where
     execQuery_ sql@(Sql sqlArgs) = do
@@ -213,24 +259,28 @@ instance
         Disconnected -> throwError DisconnectedError
         Connected reconnArgs -> do
           execResult <-
-            Common.gatherErrors
-              @Exception.Error @SQLite.SQLiteError
-              (QueryError <<< show)
-              (QueryError <<< show)
-              $ SQLite.exec reconnArgs.connection sqlArgs.stmt
+            lift
+              $ Common.gatherErrors
+                @Exception.Error @SQLite.SQLiteError
+                (QueryError <<< show)
+                (QueryError <<< show)
+                $ SQLite.exec reconnArgs.connection sqlArgs.stmt
           case execResult of
-            Right _ -> throwError DisconnectedError
-            Left _ ->
-              if reconnArgs.tries + 1 > maxReconnectionTries then
-                throwError DisconnectedError
-              else do
-                lift $ put $ BrokenConnection
-                  { connection: reconnArgs.connection
-                  , reason: "Failed execQuery_: " <> show sql
-                  , tries: reconnArgs.tries + 1
-                  }
-                throwError DisconnectedError
-        BrokenConnection reconnArgs ->
+            Right _ -> pure unit
+            Left execError
+              | sqlBetterToReconnect sqlArgs.flag ->
+                if reconnArgs.tries >= maxReconnectionTries then
+                  throwError ReconnectionsEndError
+                else do
+                  -- TODO maybe I must +1 when reconnect?
+                  lift $ put $ BrokenConnection
+                    { connection: reconnArgs.connection
+                    , reason: "Failed execQuery_: " <> show sql
+                    , tries: reconnArgs.tries + 1
+                    }
+                  throwError DisconnectedError
+              | otherwise -> throwError execError
+        BrokenConnection _ ->
           throwError DisconnectedError
 
 -- class Monad m <= MonadDbConnection db m where
