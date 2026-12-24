@@ -7,6 +7,7 @@ import Control.Monad.Except
   (ExceptT(..), throwError, lift, runExceptT, withExceptT, mapExceptT, except)
 import Control.Monad.Error.Class
   (liftEither, try, class MonadThrow, class MonadError)
+import Control.Monad.State.Trans (StateT(..))
 import Effect.Exception as Exception
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
@@ -42,13 +43,13 @@ class
   , Monad m
   , Common.ExhibitExceptions m Exception.Error
   )
-  <= MonadBasicDbOps e m where
-    execQuery :: String -> ExceptT e m Unit
+  <= MonadTransaction e m where
     beginTransaction :: ExceptT e m Unit
     rollbackTransaction :: ExceptT e m Unit
     commitTransaction :: ExceptT e m Unit
 
--- TODO instance for MonadDb
+class MonadQuery e m where
+    execQuery_ :: String -> ExceptT e m Unit
 
 
 -- |Executes some SQL query `action` of type `ExceptT Error ...`
@@ -67,7 +68,7 @@ class
 -- |DISCARD or RESET THE CONNECTION after a ROLLBACK failure.
 withTransaction
   :: forall @e @m @a
-   . MonadBasicDbOps e m
+   . MonadTransaction e m
   => ExceptT e m a
   -> ExceptT Error m a
 withTransaction action = ExceptT do
@@ -108,7 +109,7 @@ withTransaction action = ExceptT do
 -- |with the `originalError` or `rollbackError`
 rollback
   :: forall @e @m @a
-   . MonadBasicDbOps e m
+   . MonadTransaction e m
   => Error -> m (Either Error a)
 rollback originalError = do
   rollbackResult <-
@@ -127,10 +128,20 @@ rollback originalError = do
 
 
 
-data DbReconnection
-  = DisconnectedDb
-  | ConnectedDb SQLite.DB
-  | BrokenDb SQLite.DB
+data Connection db
+  = Disconnected
+  | Connected db
+  | BrokenConnection db
+
+
+newtype DbM db a = DbM (StateT (Connection db) Effect a)
+type SQLiteDbM a = DbM SQLite.DB
+
+-- TODO instance for MonadDb
+-- instance MonadTransaction SQLite.SQLError Effect where
+--   execQuery =
+
+
 
 -- invalidateConnection — mark unusable and attempt to close.
 -- getConnection — return an existing connection or create one.
