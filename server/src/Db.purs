@@ -320,30 +320,44 @@ instance
       reconn <- lift get
       case reconn of
         Disconnected reconnArgs -> do
-          db <- lift $ connectSQLite reconnArgs.howTo
-          pure $ Connected
-            {
-              howTo: reconnArgs.howTo
-            , connection: db
-            , tries: 0
-            }
-        Connected reconnArgs -> pure unit
+          connectResult <-
+            lift $ liftEffect $ runExceptT $
+              connectSQLite reconnArgs.howTo
+          case connectResult of
+            Left e -> throwError e
+            Right db ->
+              lift $ put $ Connected
+                {
+                  howTo: reconnArgs.howTo
+                , connection: db
+                , tries: 0
+                }
+        Connected _ -> pure unit
         BrokenConnection reconnArgs
-          | sqlBetterToReconnect sqlArgs.flag ->
+          | sqlBetterToReconnect sqlArgs.flag -> do
               if reconnArgs.tries >= maxReconnectionTries then
                 throwError ReconnectionsEndError
               else do
-                lift $ put $ BrokenConnection $ reconnArgs
-                  {
-                    tries = reconnArgs.tries + 1
-                  }
+                connectResult <-
+                  lift $ liftEffect $ runExceptT $
+                    connectSQLite reconnArgs.howTo
+                case connectResult of
+                  Left e -> throwError e
+                  Right db ->
+                    lift $ put $ Connected
+                      {
+                        howTo: reconnArgs.howTo
+                      , connection: db
+                      , tries: reconnArgs.tries + 1
+                      }
           | otherwise -> throwError DisconnectedError
 
 
+-- FIXME also close old connection!
 connectSQLite
   :: HowToConnectSQLite
   -> ExceptT Error Effect SQLite.DB
-connectSQLite (HowToConnectSQLite howTo) = do
+connectSQLite (HowToConnectSQLite howTo) = do  -- TODO add put? Simplify?
   openResult <- lift $
     Common.gatherErrors
       @Exception.Error @SQLite.SQLiteError
