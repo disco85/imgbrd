@@ -321,7 +321,7 @@ instance
       case reconn of
         Disconnected reconnArgs -> do
           connectResult <-
-            lift $ liftEffect $ runExceptT $
+            liftEffect $ runExceptT $
               connectSQLite reconnArgs.howTo
           case connectResult of
             Left e -> throwError e
@@ -339,7 +339,7 @@ instance
                 throwError ReconnectionsEndError
               else do
                 connectResult <-
-                  lift $ liftEffect $ runExceptT $
+                  liftEffect $ runExceptT $
                     connectSQLite reconnArgs.howTo
                 case connectResult of
                   Left e -> throwError e
@@ -354,22 +354,19 @@ instance
 
 
 -- FIXME also close old connection!
+-- TODO execute initStmt !
 connectSQLite
   :: HowToConnectSQLite
   -> ExceptT Error Effect SQLite.DB
-connectSQLite (HowToConnectSQLite howTo) = do  -- TODO add put? Simplify?
-  openResult <- lift $
-    Common.gatherErrors
+connectSQLite (HowToConnectSQLite howTo) =
+  ExceptT
+    $ Common.gatherErrors
       @Exception.Error @SQLite.SQLiteError
       (ConnectError <<< show)
       (ConnectError <<< show)
       $ SQLite.open
           (Common.showPath howTo.file)
           defaultSQLiteOptions
-  case openResult of
-    Left openError ->
-      throwError openError
-    Right db -> pure db
 
 
 -- class Monad m <= MonadDbConnection db m where
