@@ -17,6 +17,7 @@ import Data.Newtype (class Newtype, unwrap)
 import Data.Tuple (Tuple(..))
 import Data.Either (Either(..))
 import Data.Bifunctor (lmap, rmap, bimap)
+import Pathy (AbsFile)
 import Common as Common
 
 
@@ -29,8 +30,11 @@ data SqlFlag
 
 
 sqlBetterToReconnect :: SqlFlag -> Boolean
-sqlBetterToReconnect QuerySql = false
-sqlBetterToReconnect _ = true
+sqlBetterToReconnect flag =
+  case flag of
+    QuerySql -> false
+    ExecSql -> false
+    _ -> true
 
 
 instance Show SqlFlag where
@@ -93,8 +97,8 @@ class MonadQuery e m where
     --   => Sql
     --   -> ExceptT e m (Array a)
 
--- class Monad m <= MonadConnection m where
---   ensureConnected :: ExceptT DbError m Unit
+class Monad m <= MonadConnection m e where
+  ensureConnected :: ExceptT e m Unit
 
 -- TODO DbM will implement all these Monad*
 
@@ -177,28 +181,42 @@ callRollbackTransaction originalError = do
 maxReconnectionTries :: Int
 maxReconnectionTries = 10
 
-
-data Reconnectable db
+data Reconnectable db howTo
   = Disconnected
+    {
+      -- |How to connect
+      howTo :: howTo
+    }
   | Connected
-    { connection :: db
+    {
+      howTo      :: howTo
+    , connection :: db
+      -- |Number of reconnection attempts already made.
     , tries      :: Int
     }
   | BrokenConnection
-    { connection :: db
+    {
+      howTo      :: howTo
+    , connection :: db
     , reason     :: String
+      -- |Number of reconnection attempts already made.
     , tries      :: Int
     }
 
-newtype DbM conn a = DbM (StateT conn Effect a)
--- type SQLiteDbM a = DbM (Reconnectable SQLite.DB) a
-derive newtype instance Functor (DbM conn)
+type SQLiteConnectionHowTo =
+  {
+    file     :: AbsFile
+  , initStmt :: String
+  }
 
-derive newtype instance Apply (DbM conn)
-derive newtype instance Applicative (DbM conn)
-derive newtype instance Bind (DbM conn)
-derive newtype instance Monad (DbM conn)
-derive newtype instance MonadState conn (DbM conn)
+newtype DbM st a = DbM (StateT st Effect a)
+derive newtype instance Functor (DbM st)
+
+derive newtype instance Apply (DbM st)
+derive newtype instance Applicative (DbM st)
+derive newtype instance Bind (DbM st)
+derive newtype instance Monad (DbM st)
+derive newtype instance MonadState st (DbM st)
 -- XXX we need this instance, bcs we can use `SQLite.exec` inside
 -- `MonadQuery e m` (in its `execQuery_`) but the type of `exec` is
 --   :: forall m. MonadEffect m
@@ -211,19 +229,19 @@ derive newtype instance MonadState conn (DbM conn)
 --   (DbM (Reconnectable SQLite.DB))
 -- `e` is `SQLiteError` in `exec` and instance's types,
 -- so fine. But `SQlite.exec` requires `m` to be `MonadEffect` !
--- So, we derive `MonadEffect` for `Dbm conn`. It is read as:
--- >   FOR EVERY TYPE conn, DbM conn HAS A MonadEffect INSTANCE.
+-- So, we derive `MonadEffect` for `DbM st`. It is read as:
+-- >   FOR EVERY TYPE st, DbM st HAS A MonadEffect INSTANCE.
 -- Ie, `DbM Int`, `DbM Unit`, etc are `MonadEffect` instances, ie,
 -- you can use methods of this monad/type-class.
 -- Btw, `DbM` has `Effect` inside, but it is irrelevant:
-derive newtype instance MonadEffect (DbM conn)
+derive newtype instance MonadEffect (DbM st)
 
 -- I need this instance to use `Common.gatherErrors` inside
 -- `execQuery_`. Well, I will `lift` it there: from DbM... to
 -- (ExceptT Error (DbM (Reconnectable DB))) - the type of
 -- do-block inside `execQuery_`. How to write it -
--- exhibitExceptions's arg is `DbM (StateT conn Effect a)`,
--- and `StateT` is function :: conn -> Effect a , under
+-- exhibitExceptions's arg is `DbM (StateT st Effect a)`,
+-- and `StateT` is function :: st -> Effect a , under
 -- `StateT` constructor. The function can fail, so we write
 -- our own function (under StateT + DbM), which will call
 -- the original function: \state -> ... (action state),
@@ -233,7 +251,7 @@ derive newtype instance MonadEffect (DbM conn)
 -- XXX it is for any `conn`, ie, `DbM anything`
 instance
   Common.ExhibitExceptions
-    (DbM conn)
+    (DbM st)
     Exception.Error
   where
     exhibitExceptions (DbM (StateT action)) =
@@ -247,11 +265,11 @@ instance
             Tuple (Right a) newState
 
 -- Conceptually (w/o `newtypes`):
---   conn -> Effect (Tuple (Either e a) conn)
+--   st -> Effect (Tuple (Either e a) st)
 instance
   MonadQuery
     Error
-    (DbM (Reconnectable SQLite.DB))
+    (DbM (Reconnectable SQLite.DB SQLiteConnectionHowTo))
   where
     execQuery_ sql@(Sql sqlArgs) = do
       reconn <- lift get
@@ -282,6 +300,18 @@ instance
               | otherwise -> throwError execError
         BrokenConnection _ ->
           throwError DisconnectedError
+
+-- instance
+--   MonadConnection
+--     Error
+--     (DbM (Reconnectable SQLite.DB))
+--   where
+--     ensureConnected = do
+--       reconn <- lift get
+--       case reconn of
+--         Disconnected ->
+--         Connected reconnArgs ->
+--         BrokenConnection reconnArgs -> ...
 
 -- class Monad m <= MonadDbConnection db m where
 --   getConnection :: ExceptT DbError m db
