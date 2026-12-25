@@ -203,11 +203,13 @@ data Reconnectable db howTo
     , tries      :: Int
     }
 
-type SQLiteConnectionHowTo =
+newtype SQLiteConnectionHowTo = SQLiteConnectionHowTo
   {
     file     :: AbsFile
   , initStmt :: String
   }
+derive instance Newtype SQLiteConnectionHowTo _
+
 
 newtype DbM st a = DbM (StateT st Effect a)
 derive newtype instance Functor (DbM st)
@@ -274,7 +276,7 @@ instance
     execQuery_ sql@(Sql sqlArgs) = do
       reconn <- lift get
       case reconn of
-        Disconnected -> throwError DisconnectedError
+        Disconnected _ -> throwError DisconnectedError
         Connected reconnArgs -> do
           execResult <-
             lift
@@ -292,9 +294,9 @@ instance
                 else do
                   -- TODO maybe I must +1 when reconnect?
                   lift $ put $ BrokenConnection
-                    { connection: reconnArgs.connection
-                    , reason: "Failed execQuery_: " <> show sql
-                    , tries: reconnArgs.tries + 1
+                    reconnArgs
+                    {
+                      reason="Failed execQuery_: " <> show sql
                     }
                   throwError DisconnectedError
               | otherwise -> throwError execError
