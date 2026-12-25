@@ -20,7 +20,9 @@ import Data.Bifunctor (lmap, rmap, bimap)
 import Pathy (AbsFile)
 import Common as Common
 
-
+-- initStmt:
+-- PRAGMA foreign_keys = ON;
+-- PRAGMA synchronous = NORMAL;  etc....
 
 data SqlFlag
   = CommitSql
@@ -65,6 +67,7 @@ data Error
   | DisconnectedError
   | ReconnectionsEndError
   | ConnectError String
+  | InitError String
   -- | ExceptionError String
 
 
@@ -78,6 +81,7 @@ instance Show Error where
   show DisconnectedError = "DisconnectedError"
   show ReconnectionsEndError = "ReconnectionsEndError"
   show (ConnectError s) = "ConnectError: " <> s
+  show (InitError s) = "InitError: " <> s
   -- show (ExceptionError s) = "ExceptionError: " <> s
 
 
@@ -358,9 +362,10 @@ instance
 connectSQLite
   :: HowToConnectSQLite
   -> ExceptT Error Effect SQLite.DB
-connectSQLite (HowToConnectSQLite howTo) =
-  ExceptT
-    $ Common.gatherErrors
+connectSQLite (HowToConnectSQLite howTo) = do
+  -- Open database
+  openResult <- lift $
+    Common.gatherErrors
       @Exception.Error @SQLite.SQLiteError
       (ConnectError <<< show)
       (ConnectError <<< show)
@@ -368,6 +373,42 @@ connectSQLite (HowToConnectSQLite howTo) =
           (Common.showPath howTo.file)
           defaultSQLiteOptions
 
+  db <- case openResult of
+    Left openError ->
+      throwError openError
+    Right db ->
+      pure db
+
+  -- Initialize database
+  initResult <- lift $
+    Common.gatherErrors
+      @Exception.Error @SQLite.SQLiteError
+      (InitError <<< show)
+      (InitError <<< show)
+      $ SQLite.exec db howTo.initStmt
+
+  case initResult of
+    Right _ ->
+      pure db
+
+    Left initError -> do
+      -- Initialization failed: close the handle!
+      closeResult <- lift $
+        Common.gatherErrors
+          @Exception.Error @SQLite.SQLiteError
+          (ConnectError <<< show)
+          (ConnectError <<< show)
+          $ SQLite.close db -- TODO separate func + CloseError?
+
+      case closeResult of
+        Right _ ->
+          throwError initError
+
+        Left closeError ->
+          throwError $ ConnectError $
+            show initError
+              <> "; additionally, closing the database failed: "
+              <> show closeError
 
 -- class Monad m <= MonadDbConnection db m where
 --   getConnection :: ExceptT DbError m db
