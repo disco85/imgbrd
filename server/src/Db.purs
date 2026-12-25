@@ -183,31 +183,28 @@ callRollbackTransaction originalError = do
 maxReconnectionTries :: Int
 maxReconnectionTries = 10
 
-newtype ConnectedArgs db howTo = ConnectedArgs
-  {
-    howTo      :: howTo
-  , connection :: db
-    -- |Number of reconnection attempts already made.
-  , tries      :: Int
-  }
-
-derive instance Newtype (ConnectedArgs db howTo) _
 
 data Reconnectable db howTo
   = Disconnected
-    {
-      -- |How to connect
-      howTo :: howTo
-    }
-  | Connected (ConnectedArgs db howTo)
+      {
+        -- |How to connect
+        howTo :: howTo
+      }
+  | Connected
+      {
+        howTo      :: howTo
+      , connection :: db
+        -- |Number of reconnection attempts already made.
+      , tries      :: Int
+      }
   | BrokenConnection
-    {
-      howTo      :: howTo
-    , connection :: db
-    , reason     :: String
-      -- |Number of reconnection attempts already made.
-    , tries      :: Int
-    }
+      {
+        howTo      :: howTo
+      , connection :: db
+      , reason     :: String
+        -- |Number of reconnection attempts already made.
+      , tries      :: Int
+      }
 
 newtype HowToConnectSQLite = HowToConnectSQLite
   {
@@ -283,7 +280,7 @@ instance
       reconn <- lift get
       case reconn of
         Disconnected _ -> throwError DisconnectedError
-        Connected (ConnectedArgs reconnArgs) -> do
+        Connected reconnArgs -> do
           execResult <-
             lift
               $ Common.gatherErrors
@@ -323,8 +320,13 @@ instance
       reconn <- lift get
       case reconn of
         Disconnected reconnArgs -> do
-          openResult <- lift $ connectSQLite reconnArgs.howTo
-          pure $ Connected openResult
+          db <- lift $ connectSQLite reconnArgs.howTo
+          pure $ Connected
+            {
+              howTo: reconnArgs.howTo
+            , connection: db
+            , tries: 0
+            }
         Connected reconnArgs -> pure unit
         BrokenConnection reconnArgs
           | sqlBetterToReconnect sqlArgs.flag ->
@@ -340,26 +342,21 @@ instance
 
 connectSQLite
   :: HowToConnectSQLite
-  -> ExceptT Error (ConnectedArgs SQLite.DB HowToConnectSQLite)
-connectSQLite howTo = do
-  openResult <-
-    pure
-      $ Common.gatherErrors
-          @Exception.Error @SQLite.SQLiteError
-          (ConnectError <<< show)
-          (ConnectError <<< show)
-          $ SQLite.open
-              (Common.showPath howTo.file)
-              defaultSQLiteOptions
+  -> ExceptT Error Effect SQLite.DB
+connectSQLite (HowToConnectSQLite howTo) = do
+  openResult <- lift $
+    Common.gatherErrors
+      @Exception.Error @SQLite.SQLiteError
+      (ConnectError <<< show)
+      (ConnectError <<< show)
+      $ SQLite.open
+          (Common.showPath howTo.file)
+          defaultSQLiteOptions
   case openResult of
     Left openError ->
       throwError openError
-    Right db ->
-      pure $ ConnectedArgs
-        { howTo: howTo
-        , connection: db
-        , tries: 0
-        }
+    Right db -> pure db
+
 
 -- class Monad m <= MonadDbConnection db m where
 --   getConnection :: ExceptT DbError m db
