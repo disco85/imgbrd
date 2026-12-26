@@ -325,41 +325,29 @@ instance
       reconn <- lift get
       case reconn of
         Disconnected reconnArgs -> do
-          connectResult <-
-            liftEffect $ runExceptT $
-              connectSQLite reconnArgs.howTo
-          case connectResult of
-            Left e -> throwError e
-            Right db ->
-              lift $ put $ Connected
-                {
-                  howTo: reconnArgs.howTo
-                , connection: db
-                , tries: 0
-                }
+          mbConnectError <-
+            lift $ connectSQLiteAndRemember
+              reconnArgs.howTo Nothing
+          maybe (pure unit) throwError mbConnectError
         Connected _ -> pure unit
         BrokenConnection reconnArgs
           | sqlBetterToReconnect sqlArgs.flag -> do
               if reconnArgs.tries >= maxReconnectionTries then
                 throwError ReconnectionsEndError
               else do
-                connectResult <-
-                  liftEffect $ runExceptT $
-                    connectSQLite reconnArgs.howTo
-                case connectResult of
-                  Left e -> throwError e
-                  Right db ->
-                    lift $ put $ Connected
-                      {
-                        howTo: reconnArgs.howTo
-                      , connection: db
-                      , tries: reconnArgs.tries + 1
-                      }
+                mbConnectError <-
+                  lift $ connectSQLiteAndRemember
+                    reconnArgs.howTo (Just reconnArgs.tries)
+                maybe (pure unit) throwError mbConnectError
           | otherwise -> throwError DisconnectedError
 
 
 -- FIXME also close old connection!
 -- TODO execute initStmt !
+
+-- |Connects to SQLite file. Returns errors in `ExceptT`, but
+-- |does not raises usual exceptions. Also it executes initial
+-- |SQL statements.
 connectSQLite
   :: HowToConnectSQLite
   -> ExceptT Error Effect SQLite.DB
@@ -412,8 +400,10 @@ connectSQLite (HowToConnectSQLite howTo) = do
               <> show closeError
 
 
-
-
+-- |Connects and initializes SQLite db but also remember it
+-- |in DbM's state as `Connected`. If `mbIncrementTries` is
+-- |passed, this value will be incremented and saved as `tries`
+-- |number, else they will be set to 0.
 connectSQLiteAndRemember
   :: HowToConnectSQLite
   -> Maybe Int
