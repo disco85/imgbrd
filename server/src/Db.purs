@@ -88,6 +88,7 @@ instance Show Error where
   show (DisconnectError s) = "DisconnectError: " <> s
   show (ReconnectError s) = "ReconnectError: " <> s
 
+
 -- |Makes the head of `prefix` as the result error, other error messages
 -- |are the pre-history of it:
 -- |
@@ -353,7 +354,7 @@ instance
     Error
     (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
   where
-    ensureConnected sql@(Sql sqlArgs) = do
+    ensureConnected (Sql sqlArgs) = do
       reconn <- lift get
       case reconn of
         Disconnected reconnArgs -> do
