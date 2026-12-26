@@ -18,8 +18,14 @@ import Data.Newtype (class Newtype, unwrap)
 import Data.Tuple (Tuple(..))
 import Data.Either (Either(..))
 import Data.Bifunctor (lmap, rmap, bimap)
+import Data.NonEmpty (NonEmpty)
+import Data.NonEmpty as NonEmpty
+import Data.Foldable (foldMap, foldl)
+import Data.List (List)
+import Data.List as List
 import Pathy (AbsFile)
 import Common as Common
+
 
 -- initStmt:
 -- PRAGMA foreign_keys = ON;
@@ -63,17 +69,15 @@ data Error
   | BeginError String
   | CommitError String
   | RollbackError
-      { originalError :: Error
+      { originalError :: Error  -- TODO maybe one string?
       , rollbackError :: String }
   | DisconnectedError
   | ReconnectionsEndError
   | ConnectError String
   | InitError String
-  -- | ExceptionError String
-
 
 instance Show Error where
-  show (QueryError s) = "ExecError: " <> s
+  show (QueryError s) = "QueryError: " <> s
   show (BeginError s) = "BeginError: " <> s
   show (CommitError s) = "CommitError: " <> s
   show (RollbackError r)
@@ -83,7 +87,37 @@ instance Show Error where
   show ReconnectionsEndError = "ReconnectionsEndError"
   show (ConnectError s) = "ConnectError: " <> s
   show (InitError s) = "InitError: " <> s
-  -- show (ExceptionError s) = "ExceptionError: " <> s
+
+-- |Makes the head of `prefix` as the result error, other error messages
+-- |are the pre-history of it:
+-- |
+-- |```
+-- |l=fromFoldable [CommitError "commit", QueryError "query"]
+-- |ne=NonEmpty (ConnectError "connect") l
+-- |prefixError ne (BeginError "begin")
+-- |ConnectError: connect: CommitError: commit: QueryError: query: BeginError: begin
+-- |```
+stackErrorMessages :: Error -> Array Error -> Error -> Error
+stackErrorMessages resultError errorsHistory e =
+  let
+    strPrefix =
+      foldl
+        (\s e_i -> s <> ": " <> show e_i)
+        ""
+        (errorsHistory <> [e])
+  in
+    mapErrorMessage (_ <> strPrefix) resultError
+
+
+mapErrorMessage :: (String -> String) -> Error -> Error
+mapErrorMessage fn e =
+  case e of
+    QueryError s -> QueryError $ fn s
+    BeginError s -> BeginError $ fn s
+    CommitError s -> CommitError $ fn s
+    ConnectError s -> ConnectError $ fn s
+    InitError s -> InitError $ fn s
+    _ -> e
 
 
 class
@@ -343,7 +377,15 @@ instance
 
 
 -- FIXME also close old connection!
--- TODO execute initStmt !
+
+safeCloseSQLite :: SQLite.DB -> ExceptT Error Effect Unit
+safeCloseSQLite db =
+  ExceptT $ Common.gatherErrors
+    @Exception.Error @SQLite.SQLiteError
+    (ConnectError <<< show)  -- TODO what error??
+    (ConnectError <<< show)
+    $ SQLite.close db
+
 
 -- |Connects to SQLite file. Returns errors in `ExceptT`, but
 -- |does not raises usual exceptions. Also it executes initial
@@ -363,10 +405,8 @@ safeConnectSQLite (HowToConnectSQLite howTo) = do
           defaultSQLiteOptions
 
   db <- case openResult of
-    Left openError ->
-      throwError openError
-    Right db ->
-      pure db
+    Right db -> pure db
+    Left openError -> throwError openError
 
   -- Initialize database
   initResult <- lift $
@@ -377,30 +417,19 @@ safeConnectSQLite (HowToConnectSQLite howTo) = do
       $ SQLite.exec db howTo.initStmt
 
   case initResult of
-    Right _ ->
-      pure db
-
+    Right _ -> pure db
     Left initError -> do
+      let resultError = ConnectError "Cannot execute initial SQL statements"
       -- Initialization failed: close the handle!
-      closeResult <- lift $
-        Common.gatherErrors
-          @Exception.Error @SQLite.SQLiteError
-          (ConnectError <<< show)
-          (ConnectError <<< show)
-          $ SQLite.close db -- TODO separate func + CloseError?
-
-      case closeResult of
-        Right _ ->
-          throwError initError
-
-        Left closeError ->
-          throwError $ ConnectError $
-            show initError
-              <> "; additionally, closing the database failed: "
-              <> show closeError
+      withExceptT
+        -- ConnectError: ... InitError: ... CloseError
+        (stackErrorMessages resultError [initError])
+        (safeCloseSQLite db)  -- Not failed? Then the next:
+      throwError
+        -- ConnectError: ... InitError: ...
+        (stackErrorMessages resultError [] initError)
 
 
--- |Connects and initializes SQLite db but also remember it
 -- |in DbM's state as `Connected`. If `mbIncrementTries` is
 -- |passed, this value will be incremented and saved as `tries`
 -- |number, else they will be set to 0.
