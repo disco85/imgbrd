@@ -170,7 +170,7 @@ withTransaction action = ExceptT do
     Common.gatherErrors @Exception.Error @e
       (BeginError <<< show)
       (BeginError <<< show)
-      $ beginTransaction -- SQLite.exec db "BEGIN TRANSACTION;"
+      $ beginTransaction
   case beginResult of
     Left beginError -> pure $ Left beginError
     Right _ -> do
@@ -183,35 +183,38 @@ withTransaction action = ExceptT do
 
       case queryResult of
         Left queryError ->
-          lmap (stackErrorMessages queryError [])
-            <$> callRollbackTransaction @e @m
+          Left <$> callRollbackTransaction @e @m queryError
         Right r -> do
-          commitResult <-
+          (commitResult :: Either Error Unit) <-
             Common.gatherErrors @Exception.Error @e
               (CommitError <<< show)
               (CommitError <<< show)
-              $ commitTransaction -- SQLite.exec db "COMMIT;"
+              commitTransaction
 
           case commitResult of
-            Left commitError -> do
-              lmap (stackErrorMessages commitError [])
-                <$> callRollbackTransaction @e @m
-              throwError commitError  -- TODO
+            Left commitError ->
+              Left <$> callRollbackTransaction @e @m commitError
             Right _ -> pure $ Right r
 
 
--- |Helper-functions doing ROLLBACK of a transaction. Can be used in
--- |where any `a` as a result is expected: it returns only Left-case
--- |with the `originalError` or `rollbackError`
+-- |Helper-functions doing ROLLBACK of a transaction. It always returns
+-- |the `originalError` but adds to its message a rollback error if it
+-- |happens too.
 callRollbackTransaction
   :: forall @e @m
    . MonadTransaction e m
-  => m (Either Error Unit)
-callRollbackTransaction = do
-  Common.gatherErrors @Exception.Error @e
-    (RollbackError <<< show)
-    (RollbackError <<< show)
-    $ rollbackTransaction
+  => Error
+  -> m Error
+callRollbackTransaction originalError = do
+  rollbackResult <-
+    Common.gatherErrors @Exception.Error @e
+      (RollbackError <<< show)
+      (RollbackError <<< show)
+      rollbackTransaction
+  pure $ case rollbackResult of
+    Left rollbackError ->
+      stackErrorMessages originalError [] rollbackError
+    Right _ -> originalError
 
 
 maxReconnectionTries :: Int
