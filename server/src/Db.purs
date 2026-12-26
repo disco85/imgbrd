@@ -75,6 +75,8 @@ data Error
   | ReconnectionsEndError
   | ConnectError String
   | InitError String
+  | DisconnectError String
+  | ReconnectError String
 
 instance Show Error where
   show (QueryError s) = "QueryError: " <> s
@@ -87,6 +89,8 @@ instance Show Error where
   show ReconnectionsEndError = "ReconnectionsEndError"
   show (ConnectError s) = "ConnectError: " <> s
   show (InitError s) = "InitError: " <> s
+  show (DisconnectError s) = "DisconnectError: " <> s
+  show (ReconnectError s) = "ReconnectError: " <> s
 
 -- |Makes the head of `prefix` as the result error, other error messages
 -- |are the pre-history of it:
@@ -117,6 +121,8 @@ mapErrorMessage fn e =
     CommitError s -> CommitError $ fn s
     ConnectError s -> ConnectError $ fn s
     InitError s -> InitError $ fn s
+    DisconnectError s -> DisconnectError $ fn s
+    ReconnectError s -> ReconnectError $ fn s
     _ -> e
 
 
@@ -378,12 +384,12 @@ instance
 
 -- FIXME also close old connection!
 
-safeCloseSQLite :: SQLite.DB -> ExceptT Error Effect Unit
-safeCloseSQLite db =
+safeDisconnectSQLite :: SQLite.DB -> ExceptT Error Effect Unit
+safeDisconnectSQLite db =
   ExceptT $ Common.gatherErrors
     @Exception.Error @SQLite.SQLiteError
-    (ConnectError <<< show)  -- TODO what error??
-    (ConnectError <<< show)
+    (DisconnectError <<< show)
+    (DisconnectError <<< show)
     $ SQLite.close db
 
 
@@ -422,9 +428,9 @@ safeConnectSQLite (HowToConnectSQLite howTo) = do
       let resultError = ConnectError "Cannot execute initial SQL statements"
       -- Initialization failed: close the handle!
       withExceptT
-        -- ConnectError: ... InitError: ... CloseError
+        -- ConnectError: ... InitError: ... DisconnectError
         (stackErrorMessages resultError [initError])
-        (safeCloseSQLite db)  -- Not failed? Then the next:
+        (safeDisconnectSQLite db)  -- Not failed? Then the next:
       throwError
         -- ConnectError: ... InitError: ...
         (stackErrorMessages resultError [] initError)
@@ -453,6 +459,16 @@ safeConnectSQLiteAndRemember howTo mbIncrementTries = do
         }
       pure Nothing
 
+
+safeReconnectSQLite
+  :: SQLite.DB
+  -> HowToConnectSQLite
+  -> ExceptT Error Effect SQLite.DB
+safeReconnectSQLite db howTo = do
+  withExceptT
+    (stackErrorMessages (ReconnectError "Cannot reconnect SQLite") [])
+    (safeDisconnectSQLite db)
+  safeConnectSQLite howTo
 
 -- class Monad m <= MonadDbConnection db m where
 --   getConnection :: ExceptT DbError m db
