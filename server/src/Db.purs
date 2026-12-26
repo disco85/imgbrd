@@ -3,12 +3,14 @@ module Db where
 import Prelude
 
 import Node.SQLite as SQLite
+import Node.SQLite.Decoding (class Decode)
 import Control.Monad.Except
   (ExceptT(..), throwError, lift, runExceptT, withExceptT, mapExceptT, except)
 import Control.Monad.Error.Class
   (liftEither, try, class MonadThrow, class MonadError)
 import Control.Monad.State.Trans
   (StateT(..), class MonadState, get, put)
+import Prim.RowList (class RowToList)
 import Effect.Exception as Exception
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
@@ -136,11 +138,13 @@ class
 
 class MonadQuery e m where
     execQuery_ :: Sql -> ExceptT e m Unit
-    -- execQuery
-    --   :: forall a
-    --    . DecodeRow a
-    --   => Sql
-    --   -> ExceptT e m (Array a)
+    execQuery
+      :: forall row rl
+       . RowToList row rl
+      => Decode (Array (Record row))
+      => Sql
+      -> ExceptT e m (Array (Record row))
+
 
 class Monad m <= MonadConnection e m where
   ensureConnected :: Sql -> ExceptT e m Unit
@@ -341,6 +345,78 @@ instance
                     }
                   throwError DisconnectedError
               | otherwise -> throwError execError
+        BrokenConnection _ ->
+          throwError DisconnectedError
+
+
+    {- |
+
+    XXX it has a signature! It's called EXPLICIT POLYMORPHISM -
+    `execQuery` is polymorphic in `row` and `rl` - we use @row,
+     as a visible type application with `SQLite.query @row`.
+
+    How to call it:
+
+    ```
+    getObjectNames
+      :: ExceptT Error
+           (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
+           (Array (Record (id :: Int, filename :: String)))
+    getObjectNames =
+      execQuery
+        (Sql
+          { stmt: "SELECT id, filename FROM objects"
+          , flag: QuerySql
+          }
+        )
+    ```
+    -}
+    execQuery
+      :: forall row rl
+       . RowToList row rl
+      => Decode (Array (Record row))
+      => Sql
+      -> ExceptT Error
+           (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
+           (Array (Record row))
+    execQuery sql@(Sql sqlArgs) = do
+      reconn <- lift get
+      case reconn of
+        Disconnected _ ->
+          throwError DisconnectedError
+
+        Connected reconnArgs -> do
+          queryResult <-
+            lift
+              $ Common.gatherErrors
+                  @Exception.Error @SQLite.SQLiteError
+                  (QueryError <<< show)
+                  (QueryError <<< show)
+                  $ SQLite.query @row
+                      reconnArgs.connection
+                      sqlArgs.stmt
+                      {}
+
+          case queryResult of
+            Right rows ->
+              pure rows
+
+            Left queryError
+              | sqlBetterToReconnect sqlArgs.flag ->
+                if reconnArgs.tries >= maxReconnectionTries then
+                  throwError ReconnectionsEndError
+                else do
+                  lift $ put $ BrokenConnection
+                    { howTo: reconnArgs.howTo
+                    , connection: reconnArgs.connection
+                    , reason: "Failed execQuery: " <> show sql
+                    , tries: reconnArgs.tries
+                    }
+                  throwError DisconnectedError
+
+              | otherwise ->
+                throwError queryError
+
         BrokenConnection _ ->
           throwError DisconnectedError
 
