@@ -430,9 +430,12 @@ safeConnectSQLite (HowToConnectSQLite howTo) = do
         (stackErrorMessages resultError [] initError)
 
 
+-- |Connects and initializes SQLite db but also remembers it
 -- |in DbM's state as `Connected`. If `mbIncrementTries` is
 -- |passed, this value will be incremented and saved as `tries`
 -- |number, else they will be set to 0.
+-- |If an error happens, it is returned under `Just`. `Nothing`:
+-- |no errors. Real exceptions are prevented.
 safeConnectSQLiteAndRemember
   :: HowToConnectSQLite
   -> Maybe Int
