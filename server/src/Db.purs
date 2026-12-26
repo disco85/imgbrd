@@ -66,12 +66,9 @@ instance Show Sql where
 
 data Error
   = QueryError String
-  --|Begin transaction error
   | BeginError String
   | CommitError String
-  | RollbackError
-      { originalError :: Error  -- TODO maybe one string?
-      , rollbackError :: String }
+  | RollbackError String
   | DisconnectedError
   | ReconnectionsEndError
   | ConnectError String
@@ -83,9 +80,7 @@ instance Show Error where
   show (QueryError s) = "QueryError: " <> s
   show (BeginError s) = "BeginError: " <> s
   show (CommitError s) = "CommitError: " <> s
-  show (RollbackError r)
-    = "RollbackError: " <> r.rollbackError <> " after: "
-   <> show r.originalError
+  show (RollbackError s) = "RollbackError: " <> s
   show DisconnectedError = "DisconnectedError"
   show ReconnectionsEndError = "ReconnectionsEndError"
   show (ConnectError s) = "ConnectError: " <> s
@@ -120,6 +115,7 @@ mapErrorMessage fn e =
     QueryError s -> QueryError $ fn s
     BeginError s -> BeginError $ fn s
     CommitError s -> CommitError $ fn s
+    RollbackError s -> RollbackError $ fn s
     ConnectError s -> ConnectError $ fn s
     InitError s -> InitError $ fn s
     DisconnectError s -> DisconnectError $ fn s
@@ -148,7 +144,6 @@ class MonadQuery e m where
 class Monad m <= MonadConnection e m where
   ensureConnected :: Sql -> ExceptT e m Unit
 
--- TODO DbM will implement all these Monad*
 
 -- |Executes some SQL query `action` of type `ExceptT Error ...`
 -- |within a transaction. It does not allow nested transactions:
@@ -188,7 +183,8 @@ withTransaction action = ExceptT do
 
       case queryResult of
         Left queryError ->
-          callRollbackTransaction @e @m queryError
+          lmap (stackErrorMessages queryError [])
+            <$> callRollbackTransaction @e @m
         Right r -> do
           commitResult <-
             Common.gatherErrors @Exception.Error @e
@@ -197,8 +193,10 @@ withTransaction action = ExceptT do
               $ commitTransaction -- SQLite.exec db "COMMIT;"
 
           case commitResult of
-            Left commitError ->
-              callRollbackTransaction @e @m commitError
+            Left commitError -> do
+              lmap (stackErrorMessages commitError [])
+                <$> callRollbackTransaction @e @m
+              throwError commitError  -- TODO
             Right _ -> pure $ Right r
 
 
@@ -206,24 +204,14 @@ withTransaction action = ExceptT do
 -- |where any `a` as a result is expected: it returns only Left-case
 -- |with the `originalError` or `rollbackError`
 callRollbackTransaction
-  :: forall @e @m @a
+  :: forall @e @m
    . MonadTransaction e m
-  => Error -> m (Either Error a)
-callRollbackTransaction originalError = do
-  rollbackResult <-
-    Common.gatherErrors @Exception.Error @e
-      (\e -> RollbackError
-        {originalError: originalError
-        ,rollbackError: show e})
-      (\e -> RollbackError
-        {originalError: originalError
-        ,rollbackError: show e})
-      $ rollbackTransaction -- SQLite.exec db "ROLLBACK;"
-
-  pure $ Left case rollbackResult of
-    Left rollbackError -> rollbackError
-    Right _ -> originalError
-
+  => m (Either Error Unit)
+callRollbackTransaction = do
+  Common.gatherErrors @Exception.Error @e
+    (RollbackError <<< show)
+    (RollbackError <<< show)
+    $ rollbackTransaction
 
 
 maxReconnectionTries :: Int
@@ -481,13 +469,3 @@ safeReconnectSQLite howTo db = do
     (stackErrorMessages (ReconnectError "Cannot reconnect SQLite") [])
     (safeDisconnectSQLite db)
   safeConnectSQLite howTo
-
--- class Monad m <= MonadDbConnection db m where
---   getConnection :: ExceptT DbError m db
---   reconnect :: ExceptT DbError m Unit
---   discardConnection :: m Unit
-
-
--- invalidateConnection — mark unusable and attempt to close.
--- getConnection — return an existing connection or create one.
--- openConnection — create and initialize a new connection.
