@@ -13,6 +13,7 @@ import Effect.Exception as Exception
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
+import Data.Maybe (Maybe(..), maybe)
 import Data.Newtype (class Newtype, unwrap)
 import Data.Tuple (Tuple(..))
 import Data.Either (Either(..))
@@ -219,8 +220,8 @@ derive instance Newtype HowToConnectSQLite _
 
 
 newtype DbM st a = DbM (StateT st Effect a)
-derive newtype instance Functor (DbM st)
 
+derive newtype instance Functor (DbM st)
 derive newtype instance Apply (DbM st)
 derive newtype instance Applicative (DbM st)
 derive newtype instance Bind (DbM st)
@@ -409,6 +410,27 @@ connectSQLite (HowToConnectSQLite howTo) = do
             show initError
               <> "; additionally, closing the database failed: "
               <> show closeError
+
+
+
+
+connectSQLiteAndRemember
+  :: HowToConnectSQLite
+  -> Maybe Int
+  -> DbM (Reconnectable SQLite.DB HowToConnectSQLite) (Maybe Error)
+connectSQLiteAndRemember howTo mbIncrementTries = do
+  connectResult <- liftEffect $ runExceptT $ connectSQLite howTo
+  case connectResult of
+    Left e -> pure $ Just e
+    Right db -> do
+      DbM $ put $ Connected
+        {
+          howTo: howTo
+        , connection: db
+        , tries: maybe 0 (_ +1) mbIncrementTries
+        }
+      pure Nothing
+
 
 -- class Monad m <= MonadDbConnection db m where
 --   getConnection :: ExceptT DbError m db
