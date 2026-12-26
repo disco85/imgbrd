@@ -326,7 +326,7 @@ instance
       case reconn of
         Disconnected reconnArgs -> do
           mbConnectError <-
-            lift $ connectSQLiteAndRemember
+            lift $ safeConnectSQLiteAndRemember
               reconnArgs.howTo Nothing
           maybe (pure unit) throwError mbConnectError
         Connected _ -> pure unit
@@ -336,7 +336,7 @@ instance
                 throwError ReconnectionsEndError
               else do
                 mbConnectError <-
-                  lift $ connectSQLiteAndRemember
+                  lift $ safeConnectSQLiteAndRemember
                     reconnArgs.howTo (Just reconnArgs.tries)
                 maybe (pure unit) throwError mbConnectError
           | otherwise -> throwError DisconnectedError
@@ -348,10 +348,10 @@ instance
 -- |Connects to SQLite file. Returns errors in `ExceptT`, but
 -- |does not raises usual exceptions. Also it executes initial
 -- |SQL statements.
-connectSQLite
+safeConnectSQLite
   :: HowToConnectSQLite
   -> ExceptT Error Effect SQLite.DB
-connectSQLite (HowToConnectSQLite howTo) = do
+safeConnectSQLite (HowToConnectSQLite howTo) = do
   -- Open database
   openResult <- lift $
     Common.gatherErrors
@@ -404,12 +404,12 @@ connectSQLite (HowToConnectSQLite howTo) = do
 -- |in DbM's state as `Connected`. If `mbIncrementTries` is
 -- |passed, this value will be incremented and saved as `tries`
 -- |number, else they will be set to 0.
-connectSQLiteAndRemember
+safeConnectSQLiteAndRemember
   :: HowToConnectSQLite
   -> Maybe Int
   -> DbM (Reconnectable SQLite.DB HowToConnectSQLite) (Maybe Error)
-connectSQLiteAndRemember howTo mbIncrementTries = do
-  connectResult <- liftEffect $ runExceptT $ connectSQLite howTo
+safeConnectSQLiteAndRemember howTo mbIncrementTries = do
+  connectResult <- liftEffect $ runExceptT $ safeConnectSQLite howTo
   case connectResult of
     Left e -> pure $ Just e
     Right db -> do
