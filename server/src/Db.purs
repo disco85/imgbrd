@@ -16,6 +16,7 @@ import Effect.Class (liftEffect, class MonadEffect)
 import Data.Maybe (Maybe(..), maybe)
 import Data.Newtype (class Newtype, unwrap)
 import Data.Tuple (Tuple(..))
+import Data.Tuple.Nested ((/\), type (/\))
 import Data.Either (Either(..))
 import Data.Bifunctor (lmap, rmap, bimap)
 import Data.NonEmpty (NonEmpty)
@@ -366,7 +367,7 @@ instance
       case reconn of
         Disconnected reconnArgs -> do
           mbConnectError <-
-            lift $ safeConnectSQLiteAndRemember
+            lift $ safeReconnectSQLiteAndRemember
               reconnArgs.howTo Nothing
           maybe (pure unit) throwError mbConnectError
         Connected _ -> pure unit
@@ -376,13 +377,12 @@ instance
                 throwError ReconnectionsEndError
               else do
                 mbConnectError <-
-                  lift $ safeConnectSQLiteAndRemember
-                    reconnArgs.howTo (Just reconnArgs.tries)
+                  lift $ safeReconnectSQLiteAndRemember
+                    reconnArgs.howTo
+                    (Just $ reconnArgs.connection /\ reconnArgs.tries)
                 maybe (pure unit) throwError mbConnectError
           | otherwise -> throwError DisconnectedError
 
-
--- FIXME also close old connection!
 
 safeDisconnectSQLite :: SQLite.DB -> ExceptT Error Effect Unit
 safeDisconnectSQLite db =
@@ -436,18 +436,29 @@ safeConnectSQLite (HowToConnectSQLite howTo) = do
         (stackErrorMessages resultError [] initError)
 
 
--- |Connects and initializes SQLite db but also remembers it
--- |in DbM's state as `Connected`. If `mbIncrementTries` is
--- |passed, this value will be incremented and saved as `tries`
--- |number, else they will be set to 0.
--- |If an error happens, it is returned under `Just`. `Nothing`:
--- |no errors. Real exceptions are prevented.
-safeConnectSQLiteAndRemember
+-- |Reconnects and initializes SQLite db but also remembers it in
+-- |DbM's state as `Connected`. If `mbOldConnectionInfo` is passed,
+-- |connection from there will be closed and old tries will be
+-- |incremented and saved as the new `tries` number, else they will be
+-- |set to 0. So, if `mbOldConnectionInfo` is:
+-- |
+-- |  * Nothing: simple connecting.
+-- |  * Just _ : reconnecting.
+-- |
+-- |If an error happens, it is returned under `Just`.
+-- |`Nothing`: no errors. Real exceptions are prevented.
+safeReconnectSQLiteAndRemember
   :: HowToConnectSQLite
-  -> Maybe Int
+  -> Maybe (SQLite.DB /\ Int)
   -> DbM (Reconnectable SQLite.DB HowToConnectSQLite) (Maybe Error)
-safeConnectSQLiteAndRemember howTo mbIncrementTries = do
-  connectResult <- liftEffect $ runExceptT $ safeConnectSQLite howTo
+safeReconnectSQLiteAndRemember howTo mbOldConnectionInfo = do
+  let mbDb /\ mbOldTries =
+        case mbOldConnectionInfo of
+          Nothing -> Nothing /\ Nothing
+          Just (a /\ b) -> Just a /\ Just b
+  connectResult <- liftEffect $ runExceptT $ case mbDb of
+    Nothing -> safeConnectSQLite howTo
+    Just db -> safeReconnectSQLite howTo db
   case connectResult of
     Left e -> pure $ Just e
     Right db -> do
@@ -455,16 +466,17 @@ safeConnectSQLiteAndRemember howTo mbIncrementTries = do
         {
           howTo: howTo
         , connection: db
-        , tries: maybe 0 (_ +1) mbIncrementTries
+        , tries: maybe 0 (_ +1) mbOldTries
         }
       pure Nothing
 
 
+-- |First, disconnects then connects. Does not raise usual JS exceptions
 safeReconnectSQLite
-  :: SQLite.DB
-  -> HowToConnectSQLite
+  :: HowToConnectSQLite
+  -> SQLite.DB
   -> ExceptT Error Effect SQLite.DB
-safeReconnectSQLite db howTo = do
+safeReconnectSQLite howTo db = do
   withExceptT
     (stackErrorMessages (ReconnectError "Cannot reconnect SQLite") [])
     (safeDisconnectSQLite db)
