@@ -16,7 +16,7 @@ import Effect.Exception as Exception
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
-import Data.Maybe (Maybe(..), maybe)
+import Data.Maybe (Maybe(..), maybe, fromMaybe)
 import Data.Newtype (class Newtype, unwrap)
 import Data.Tuple (Tuple(..))
 import Data.Tuple.Nested ((/\), type (/\))
@@ -267,6 +267,12 @@ newtype HowToConnectSQLite = HowToConnectSQLite
   , initStmt :: String
   }
 derive instance Newtype HowToConnectSQLite _
+
+mkHowToConnectSQLite :: AbsFile -> Maybe String -> HowToConnectSQLite
+mkHowToConnectSQLite file mbInitStmt =
+  HowToConnectSQLite
+  { file: file
+  , initStmt: fromMaybe defaultInitStmt mbInitStmt }
 
 
 newtype DbM st a = DbM (StateT st Effect a)
