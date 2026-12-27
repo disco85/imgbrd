@@ -144,12 +144,6 @@ class
 
 class MonadQuery e m where
     execQuery_ :: Sql -> ExceptT e m Unit
-    -- execQuery
-    --   :: forall row rl
-    --    . RowToList row rl
-    --   => Decode (Array (Record row))
-    --   => Sql
-    --   -> ExceptT e m (Array (Record row))
     execQuery
         :: forall inputRow outputRow rl
          . RowToList outputRow rl
@@ -437,55 +431,6 @@ instance
                   throwError DisconnectedError
               | otherwise -> throwError queryError
         BrokenConnection _ -> throwError DisconnectedError
-
-    -- execQuery  -- TODO params
-    --   :: forall row rl
-    --    . RowToList row rl
-    --   => Decode (Array (Record row))  -- TODO why always Array?
-    --   => Sql
-    --   -> ExceptT Error
-    --        (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
-    --        (Array (Record row))
-    -- execQuery sql@(Sql sqlArgs) = do
-    --   reconn <- lift get
-    --   case reconn of
-    --     Disconnected _ ->
-    --       throwError DisconnectedError
-
-    --     Connected reconnArgs -> do
-    --       queryResult <-
-    --         lift
-    --           $ Common.gatherErrors
-    --               @Exception.Error @SQLite.SQLiteError
-    --               (QueryError <<< show)
-    --               (QueryError <<< show)
-    --               $ SQLite.query @row
-    --                   reconnArgs.connection
-    --                   sqlArgs.stmt
-    --                   {}
-
-    --       case queryResult of
-    --         Right rows ->
-    --           pure rows
-
-    --         Left queryError
-    --           | sqlBetterToReconnect sqlArgs.flag ->
-    --             if reconnArgs.tries >= maxReconnectionTries then
-    --               throwError ReconnectionsEndError
-    --             else do
-    --               lift $ put $ BrokenConnection
-    --                 { howTo: reconnArgs.howTo
-    --                 , connection: reconnArgs.connection
-    --                 , reason: "Failed execQuery: " <> show sql
-    --                 , tries: reconnArgs.tries
-    --                 }
-    --               throwError DisconnectedError
-
-    --           | otherwise ->
-    --             throwError queryError
-
-    --     BrokenConnection _ ->
-    --       throwError DisconnectedError
 
 
 defaultSQLiteOptions :: SQLite.Options
