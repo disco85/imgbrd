@@ -338,7 +338,10 @@ instance
                   @Exception.Error @SQLite.SQLiteError
                   (QueryError <<< show)
                   (QueryError <<< show)
-                  $ SQLite.exec reconnArgs.connection sqlArgs.stmt
+                  $ SQLite.exec
+                      reconnArgs.connection
+                      sqlArgs.stmt
+
           case execResult of
             Right _ -> pure unit
             Left execError
@@ -354,8 +357,7 @@ instance
                     }
                   throwError DisconnectedError
               | otherwise -> throwError execError
-        BrokenConnection _ ->
-          throwError DisconnectedError
+        BrokenConnection _ -> throwError DisconnectedError
 
 
     {- |Executes queries returning rows and optionally with parameters.
@@ -401,9 +403,7 @@ instance
     execQuery sql@(Sql sqlArgs) params = do
       reconn <- lift get
       case reconn of
-        Disconnected _ ->
-          throwError DisconnectedError
-
+        Disconnected _ -> throwError DisconnectedError
         Connected reconnArgs -> do
           queryResult <-
             lift
@@ -417,9 +417,7 @@ instance
                       params
 
           case queryResult of
-            Right rows ->
-              pure rows
-
+            Right rows -> pure rows
             Left queryError
               | sqlBetterToReconnect sqlArgs.flag ->
                 if reconnArgs.tries >= maxReconnectionTries then
@@ -432,12 +430,8 @@ instance
                     , tries: reconnArgs.tries
                     }
                   throwError DisconnectedError
-
-              | otherwise ->
-                throwError queryError
-
-        BrokenConnection _ ->
-          throwError DisconnectedError
+              | otherwise -> throwError queryError
+        BrokenConnection _ -> throwError DisconnectedError
 
     -- execQuery  -- TODO params
     --   :: forall row rl
