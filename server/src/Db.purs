@@ -31,9 +31,14 @@ import Pathy (AbsFile)
 import Common as Common
 
 
--- initStmt:
--- PRAGMA foreign_keys = ON;
--- PRAGMA synchronous = NORMAL;  etc....
+-- |Will be executed on every connect to DB
+defaultInitStmt :: String
+defaultInitStmt =
+  """PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = NORMAL;
+  PRAGMA foreign_keys = ON;
+  PRAGMA busy_timeout = 5000;
+  """
 
 data SqlFlag
   = BeginSql
