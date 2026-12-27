@@ -4,6 +4,7 @@ import Prelude
 
 import Node.SQLite as SQLite
 import Node.SQLite.Decoding (class Decode)
+import Node.SQLite.Encoding (class Encode)
 import Control.Monad.Except
   (ExceptT(..), throwError, lift, runExceptT, withExceptT, mapExceptT, except)
 import Control.Monad.Error.Class
@@ -138,12 +139,20 @@ class
 
 class MonadQuery e m where
     execQuery_ :: Sql -> ExceptT e m Unit
+    -- execQuery
+    --   :: forall row rl
+    --    . RowToList row rl
+    --   => Decode (Array (Record row))
+    --   => Sql
+    --   -> ExceptT e m (Array (Record row))
     execQuery
-      :: forall row rl
-       . RowToList row rl
-      => Decode (Array (Record row))
-      => Sql
-      -> ExceptT e m (Array (Record row))
+        :: forall inputRow outputRow rl
+         . RowToList outputRow rl
+        => Decode (Array (Record outputRow))
+        => Encode (Record inputRow)
+        => Sql
+        -> Record inputRow
+        -> ExceptT e m (Array (Record outputRow))
 
 
 class Monad m <= MonadConnection e m where
@@ -372,14 +381,16 @@ instance
     ```
     -}
     execQuery
-      :: forall row rl
-       . RowToList row rl
-      => Decode (Array (Record row))
+      :: forall inputRow outputRow rl
+       . RowToList outputRow rl
+      => Decode (Array (Record outputRow))
+      => Encode (Record inputRow)
       => Sql
+      -> Record inputRow
       -> ExceptT Error
            (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
-           (Array (Record row))
-    execQuery sql@(Sql sqlArgs) = do
+           (Array (Record outputRow))
+    execQuery sql@(Sql sqlArgs) params = do
       reconn <- lift get
       case reconn of
         Disconnected _ ->
@@ -392,10 +403,10 @@ instance
                   @Exception.Error @SQLite.SQLiteError
                   (QueryError <<< show)
                   (QueryError <<< show)
-                  $ SQLite.query @row
+                  $ SQLite.query @outputRow
                       reconnArgs.connection
                       sqlArgs.stmt
-                      {}
+                      params
 
           case queryResult of
             Right rows ->
@@ -419,6 +430,84 @@ instance
 
         BrokenConnection _ ->
           throwError DisconnectedError
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    -- execQuery  -- TODO params
+    --   :: forall row rl
+    --    . RowToList row rl
+    --   => Decode (Array (Record row))  -- TODO why always Array?
+    --   => Sql
+    --   -> ExceptT Error
+    --        (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
+    --        (Array (Record row))
+    -- execQuery sql@(Sql sqlArgs) = do
+    --   reconn <- lift get
+    --   case reconn of
+    --     Disconnected _ ->
+    --       throwError DisconnectedError
+
+    --     Connected reconnArgs -> do
+    --       queryResult <-
+    --         lift
+    --           $ Common.gatherErrors
+    --               @Exception.Error @SQLite.SQLiteError
+    --               (QueryError <<< show)
+    --               (QueryError <<< show)
+    --               $ SQLite.query @row
+    --                   reconnArgs.connection
+    --                   sqlArgs.stmt
+    --                   {}
+
+    --       case queryResult of
+    --         Right rows ->
+    --           pure rows
+
+    --         Left queryError
+    --           | sqlBetterToReconnect sqlArgs.flag ->
+    --             if reconnArgs.tries >= maxReconnectionTries then
+    --               throwError ReconnectionsEndError
+    --             else do
+    --               lift $ put $ BrokenConnection
+    --                 { howTo: reconnArgs.howTo
+    --                 , connection: reconnArgs.connection
+    --                 , reason: "Failed execQuery: " <> show sql
+    --                 , tries: reconnArgs.tries
+    --                 }
+    --               throwError DisconnectedError
+
+    --           | otherwise ->
+    --             throwError queryError
+
+    --     BrokenConnection _ ->
+    --       throwError DisconnectedError
 
 
 defaultSQLiteOptions :: SQLite.Options
