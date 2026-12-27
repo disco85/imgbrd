@@ -456,12 +456,12 @@ instance
     ensureConnected (Sql sqlArgs) = do
       reconn <- lift get
       case reconn of
+        Connected _ -> pure unit
         Disconnected reconnArgs -> do
           mbConnectError <-
-            lift $ safeReconnectSQLiteAndRemember
-              reconnArgs.howTo Nothing
+            lift $ safeConnectSQLiteAndRemember
+              reconnArgs.howTo
           maybe (pure unit) throwError mbConnectError
-        Connected _ -> pure unit
         BrokenConnection reconnArgs
           | sqlBetterToReconnect sqlArgs.flag -> do
               if reconnArgs.tries >= maxReconnectionTries then
@@ -560,6 +560,13 @@ safeReconnectSQLiteAndRemember howTo mbOldConnectionInfo = do
         , tries: maybe 0 (_ +1) mbOldTries
         }
       pure Nothing
+
+
+safeConnectSQLiteAndRemember
+  :: HowToConnectSQLite
+  -> DbM (Reconnectable SQLite.DB HowToConnectSQLite) (Maybe Error)
+safeConnectSQLiteAndRemember howTo
+  = safeReconnectSQLiteAndRemember howTo Nothing
 
 
 -- |First, disconnects then connects. Does not raise usual JS exceptions
