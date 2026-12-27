@@ -31,6 +31,10 @@ import Pathy (AbsFile)
 import Common as Common
 
 
+-- TODO decide what to do with ensureConnected: the idea is to call
+-- it sometimes/somewhere and for sqlBetterToReconnect - to do ROLLBACK
+-- then reconnect
+
 -- |Will be executed on every connect to DB
 defaultInitStmt :: String
 defaultInitStmt =
