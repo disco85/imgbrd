@@ -36,7 +36,8 @@ import Common as Common
 -- PRAGMA synchronous = NORMAL;  etc....
 
 data SqlFlag
-  = CommitSql
+  = BeginSql
+  | CommitSql
   | RollbackSql
   | ExecSql
   | QuerySql
@@ -51,6 +52,7 @@ sqlBetterToReconnect flag =
 
 
 instance Show SqlFlag where
+  show BeginSql = "B"
   show CommitSql = "C"
   show RollbackSql = "R"
   show ExecSql = "E"
@@ -65,6 +67,9 @@ derive instance Newtype Sql _
 
 instance Show Sql where
   show (Sql sqlArgs) = "SQL [" <> show sqlArgs.flag <> "] \"" <> sqlArgs.stmt <> "\""
+
+mkSql :: SqlFlag -> String -> Sql
+mkSql f s = Sql { flag: f, stmt: s }
 
 
 data Error
@@ -611,3 +616,16 @@ safeReconnectSQLite howTo db = do
     (stackErrorMessages (ReconnectError "Cannot reconnect SQLite") [])
     (safeDisconnectSQLite db)
   safeConnectSQLite howTo
+
+
+instance
+  MonadTransaction
+    Error
+    (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
+  where
+    beginTransaction =
+      execQuery_ $ mkSql BeginSql "BEGIN;"
+    rollbackTransaction =
+      execQuery_  $ mkSql RollbackSql "ROLLBACK;"
+    commitTransaction =
+      execQuery_ $ mkSql CommitSql "COMMIT;"
