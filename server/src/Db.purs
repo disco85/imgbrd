@@ -261,9 +261,12 @@ data Reconnectable db howTo
       , tries      :: Int
       }
 
+-- |Explains how to connect SQLite DB
 newtype HowToConnectSQLite = HowToConnectSQLite
   {
+    -- |Path to SQLite DB file
     file     :: AbsFile
+    -- |Initial SQL statements
   , initStmt :: String
   }
 derive instance Newtype HowToConnectSQLite _
@@ -331,9 +334,10 @@ instance
             Tuple (Right a) newState
 
 
-
-
+-- |Alias for a type for which we implemented all DB related monads,
+-- |ie it is a concrete monad, for SQLite.
 type SQLiteM = DbM (Reconnectable SQLite.DB HowToConnectSQLite)
+
 
 withDisconnectableConnection
   :: forall a
@@ -371,24 +375,6 @@ withDisconnectableConnection (Sql sql) someQuery = do
     BrokenConnection _ -> throwError DisconnectedError
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
--- Conceptually (w/o `newtypes`):
---   st -> Effect (Tuple (Either e a) st)
 instance MonadQuery Error SQLiteM
   where
     execQuery_ sql@(Sql sqlArgs) = --do
@@ -396,38 +382,6 @@ instance MonadQuery Error SQLiteM
         \connection -> SQLite.exec
           connection
           sqlArgs.stmt
-
-      -- reconn <- lift get
-      -- case reconn of
-      --   Disconnected _ -> throwError DisconnectedError
-      --   Connected reconnArgs -> do
-      --     execResult <-
-      --       lift
-      --         $ Common.gatherErrors
-      --             @Exception.Error @SQLite.SQLiteError
-      --             (QueryError <<< show)
-      --             (QueryError <<< show)
-      --             $ SQLite.exec
-      --                 reconnArgs.connection
-      --                 sqlArgs.stmt
-
-      --     case execResult of
-      --       Right _ -> pure unit
-      --       Left execError
-      --         | sqlBetterToReconnect sqlArgs.flag ->
-      --           if reconnArgs.tries >= maxReconnectionTries then
-      --             throwError ReconnectionsEndError
-      --           else do
-      --             lift $ put $ BrokenConnection
-      --               { howTo: reconnArgs.howTo
-      --               , connection: reconnArgs.connection
-      --               , reason: "Failed execQuery_: " <> show sql
-      --               , tries: reconnArgs.tries
-      --               }
-      --             throwError DisconnectedError
-      --         | otherwise -> throwError execError
-      --   BrokenConnection _ -> throwError DisconnectedError
-
 
     {- |Executes queries returning rows and optionally with parameters.
 
@@ -474,47 +428,12 @@ instance MonadQuery Error SQLiteM
            sqlArgs.stmt
            params
 
-      -- reconn <- lift get
-      -- case reconn of
-      --   Disconnected _ -> throwError DisconnectedError
-      --   Connected reconnArgs -> do
-      --     queryResult <-
-      --       lift
-      --         $ Common.gatherErrors
-      --             @Exception.Error @SQLite.SQLiteError
-      --             (QueryError <<< show)
-      --             (QueryError <<< show)
-      --             $ SQLite.query @outputRow
-      --                 reconnArgs.connection
-      --                 sqlArgs.stmt
-      --                 params
-
-      --     case queryResult of
-      --       Right rows -> pure rows
-      --       Left queryError
-      --         | sqlBetterToReconnect sqlArgs.flag ->
-      --           if reconnArgs.tries >= maxReconnectionTries then
-      --             throwError ReconnectionsEndError
-      --           else do
-      --             lift $ put $ BrokenConnection
-      --               { howTo: reconnArgs.howTo
-      --               , connection: reconnArgs.connection
-      --               , reason: "Failed execQuery: " <> show sql
-      --               , tries: reconnArgs.tries
-      --               }
-      --             throwError DisconnectedError
-      --         | otherwise -> throwError queryError
-      --   BrokenConnection _ -> throwError DisconnectedError
-
 
 defaultSQLiteOptions :: SQLite.Options
 defaultSQLiteOptions = SQLite.defaultOptions
 
 
-instance
-  MonadConnection
-    Error
-    (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
+instance MonadConnection Error SQLiteM
   where
     ensureConnected (Sql sqlArgs) = do
       reconn <- lift get
@@ -604,7 +523,7 @@ safeConnectSQLite (HowToConnectSQLite howTo) = do
 safeReconnectSQLiteAndRemember
   :: HowToConnectSQLite
   -> Maybe (SQLite.DB /\ Int)
-  -> DbM (Reconnectable SQLite.DB HowToConnectSQLite) (Maybe Error)
+  -> SQLiteM (Maybe Error)
 safeReconnectSQLiteAndRemember howTo mbOldConnectionInfo = do
   let mbDb /\ mbOldTries =
         case mbOldConnectionInfo of
@@ -625,9 +544,7 @@ safeReconnectSQLiteAndRemember howTo mbOldConnectionInfo = do
       pure Nothing
 
 
-safeConnectSQLiteAndRemember
-  :: HowToConnectSQLite
-  -> DbM (Reconnectable SQLite.DB HowToConnectSQLite) (Maybe Error)
+safeConnectSQLiteAndRemember :: HowToConnectSQLite -> SQLiteM (Maybe Error)
 safeConnectSQLiteAndRemember howTo
   = safeReconnectSQLiteAndRemember howTo Nothing
 
@@ -644,10 +561,7 @@ safeReconnectSQLite howTo db = do
   safeConnectSQLite howTo
 
 
-instance
-  MonadTransaction
-    Error
-    (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
+instance MonadTransaction Error SQLiteM
   where
     beginTransaction =
       execQuery_ $ mkSql BeginSql "BEGIN;"
