@@ -358,14 +358,13 @@ instance
           throwError DisconnectedError
 
 
-    {- |
+    {- |Executes queries returning rows and optionally with parameters.
 
     XXX it has a signature! It's called EXPLICIT POLYMORPHISM -
     `execQuery` is polymorphic in `row` and `rl` - we use @row,
      as a visible type application with `SQLite.query @row`.
 
     How to call it:
-
     ```
     getObjectNames
       :: ExceptT Error
@@ -378,6 +377,15 @@ instance
           , flag: QuerySql
           }
         )
+      {}  -- w/o parameters
+    ```
+
+    Call with parameters would look like:
+    ```
+     objects <- execQuery sql
+       { ownerId: 42
+       , minSize: 1000
+       }
     ```
     -}
     execQuery
@@ -430,35 +438,6 @@ instance
 
         BrokenConnection _ ->
           throwError DisconnectedError
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     -- execQuery  -- TODO params
     --   :: forall row rl
