@@ -329,7 +329,6 @@ instance
         pure case result of
           Left err ->
             Tuple (Left err) state
-
           Right (Tuple a newState) ->
             Tuple (Right a) newState
 
@@ -339,15 +338,22 @@ instance
 type SQLiteM = DbM (Reconnectable SQLite.DB HowToConnectSQLite)
 
 
-withDisconnectableConnection
+-- |Calls some SQL query `someQuery` passing it `SQLite.DB` low-level
+-- |connection, taking into account that it can be broken, disconnected -
+-- |it fails in this case. If `someQuery` fails, this function then
+-- |will mark the connection in the state as `BrokenConnection`
+withReconnectable
   :: forall a
    . Sql
   -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteM a)
   -> ExceptT Error SQLiteM a
-withDisconnectableConnection (Sql sql) someQuery = do
+withReconnectable (Sql sql) someQuery = do
   reconn <- lift get
   case reconn of
-    Disconnected _ -> throwError DisconnectedError
+    Disconnected _ ->
+      throwError DisconnectedError
+    BrokenConnection _ ->
+      throwError DisconnectedError
     Connected reconnArgs -> do
       queryResult <-
         lift
@@ -356,9 +362,9 @@ withDisconnectableConnection (Sql sql) someQuery = do
               (QueryError <<< show)
               (QueryError <<< show)
               $ someQuery reconnArgs.connection
-
       case queryResult of
-        Right rows -> pure rows
+        Right rows ->
+          pure rows
         Left queryError
           | sqlBetterToReconnect sql.flag ->
             if reconnArgs.tries >= maxReconnectionTries then
@@ -372,14 +378,13 @@ withDisconnectableConnection (Sql sql) someQuery = do
                 }
               throwError DisconnectedError
           | otherwise -> throwError queryError
-    BrokenConnection _ -> throwError DisconnectedError
 
 
 instance MonadQuery Error SQLiteM
   where
-    execQuery_ sql@(Sql sqlArgs) = --do
-      withDisconnectableConnection sql
-        \connection -> SQLite.exec
+    execQuery_ sql@(Sql sqlArgs) =
+      withReconnectable sql \connection ->
+        SQLite.exec
           connection
           sqlArgs.stmt
 
@@ -421,12 +426,12 @@ instance MonadQuery Error SQLiteM
       => Sql
       -> Record inputRow
       -> ExceptT Error SQLiteM (Array (Record outputRow))
-    execQuery sql@(Sql sqlArgs) params = do
-      withDisconnectableConnection sql
-        \connection -> SQLite.query @outputRow
-           connection
-           sqlArgs.stmt
-           params
+    execQuery sql@(Sql sqlArgs) params =
+      withReconnectable sql \connection ->
+        SQLite.query @outputRow
+          connection
+          sqlArgs.stmt
+          params
 
 
 defaultSQLiteOptions :: SQLite.Options
