@@ -330,44 +330,103 @@ instance
           Right (Tuple a newState) ->
             Tuple (Right a) newState
 
+
+
+
+type SQLiteM = DbM (Reconnectable SQLite.DB HowToConnectSQLite)
+
+withDisconnectableConnection
+  :: forall a
+   . Sql
+  -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteM a)
+  -> ExceptT Error SQLiteM a
+withDisconnectableConnection (Sql sql) someQuery = do
+  reconn <- lift get
+  case reconn of
+    Disconnected _ -> throwError DisconnectedError
+    Connected reconnArgs -> do
+      queryResult <-
+        lift
+          $ Common.gatherErrors
+              @Exception.Error @SQLite.SQLiteError
+              (QueryError <<< show)
+              (QueryError <<< show)
+              $ someQuery reconnArgs.connection
+
+      case queryResult of
+        Right rows -> pure rows
+        Left queryError
+          | sqlBetterToReconnect sql.flag ->
+            if reconnArgs.tries >= maxReconnectionTries then
+              throwError ReconnectionsEndError
+            else do
+              lift $ put $ BrokenConnection
+                { howTo: reconnArgs.howTo
+                , connection: reconnArgs.connection
+                , reason: "Failed query: " <> show sql
+                , tries: reconnArgs.tries
+                }
+              throwError DisconnectedError
+          | otherwise -> throwError queryError
+    BrokenConnection _ -> throwError DisconnectedError
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 -- Conceptually (w/o `newtypes`):
 --   st -> Effect (Tuple (Either e a) st)
-instance
-  MonadQuery
-    Error
-    (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
+instance MonadQuery Error SQLiteM
   where
-    execQuery_ sql@(Sql sqlArgs) = do
-      reconn <- lift get
-      case reconn of
-        Disconnected _ -> throwError DisconnectedError
-        Connected reconnArgs -> do
-          execResult <-
-            lift
-              $ Common.gatherErrors
-                  @Exception.Error @SQLite.SQLiteError
-                  (QueryError <<< show)
-                  (QueryError <<< show)
-                  $ SQLite.exec
-                      reconnArgs.connection
-                      sqlArgs.stmt
+    execQuery_ sql@(Sql sqlArgs) = --do
+      withDisconnectableConnection sql
+        \connection -> SQLite.exec
+          connection
+          sqlArgs.stmt
 
-          case execResult of
-            Right _ -> pure unit
-            Left execError
-              | sqlBetterToReconnect sqlArgs.flag ->
-                if reconnArgs.tries >= maxReconnectionTries then
-                  throwError ReconnectionsEndError
-                else do
-                  lift $ put $ BrokenConnection
-                    { howTo: reconnArgs.howTo
-                    , connection: reconnArgs.connection
-                    , reason: "Failed execQuery_: " <> show sql
-                    , tries: reconnArgs.tries
-                    }
-                  throwError DisconnectedError
-              | otherwise -> throwError execError
-        BrokenConnection _ -> throwError DisconnectedError
+      -- reconn <- lift get
+      -- case reconn of
+      --   Disconnected _ -> throwError DisconnectedError
+      --   Connected reconnArgs -> do
+      --     execResult <-
+      --       lift
+      --         $ Common.gatherErrors
+      --             @Exception.Error @SQLite.SQLiteError
+      --             (QueryError <<< show)
+      --             (QueryError <<< show)
+      --             $ SQLite.exec
+      --                 reconnArgs.connection
+      --                 sqlArgs.stmt
+
+      --     case execResult of
+      --       Right _ -> pure unit
+      --       Left execError
+      --         | sqlBetterToReconnect sqlArgs.flag ->
+      --           if reconnArgs.tries >= maxReconnectionTries then
+      --             throwError ReconnectionsEndError
+      --           else do
+      --             lift $ put $ BrokenConnection
+      --               { howTo: reconnArgs.howTo
+      --               , connection: reconnArgs.connection
+      --               , reason: "Failed execQuery_: " <> show sql
+      --               , tries: reconnArgs.tries
+      --               }
+      --             throwError DisconnectedError
+      --         | otherwise -> throwError execError
+      --   BrokenConnection _ -> throwError DisconnectedError
 
 
     {- |Executes queries returning rows and optionally with parameters.
@@ -407,41 +466,45 @@ instance
       => Encode (Record inputRow)
       => Sql
       -> Record inputRow
-      -> ExceptT Error
-           (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
-           (Array (Record outputRow))
+      -> ExceptT Error SQLiteM (Array (Record outputRow))
     execQuery sql@(Sql sqlArgs) params = do
-      reconn <- lift get
-      case reconn of
-        Disconnected _ -> throwError DisconnectedError
-        Connected reconnArgs -> do
-          queryResult <-
-            lift
-              $ Common.gatherErrors
-                  @Exception.Error @SQLite.SQLiteError
-                  (QueryError <<< show)
-                  (QueryError <<< show)
-                  $ SQLite.query @outputRow
-                      reconnArgs.connection
-                      sqlArgs.stmt
-                      params
+      withDisconnectableConnection sql
+        \connection -> SQLite.query @outputRow
+           connection
+           sqlArgs.stmt
+           params
 
-          case queryResult of
-            Right rows -> pure rows
-            Left queryError
-              | sqlBetterToReconnect sqlArgs.flag ->
-                if reconnArgs.tries >= maxReconnectionTries then
-                  throwError ReconnectionsEndError
-                else do
-                  lift $ put $ BrokenConnection
-                    { howTo: reconnArgs.howTo
-                    , connection: reconnArgs.connection
-                    , reason: "Failed execQuery: " <> show sql
-                    , tries: reconnArgs.tries
-                    }
-                  throwError DisconnectedError
-              | otherwise -> throwError queryError
-        BrokenConnection _ -> throwError DisconnectedError
+      -- reconn <- lift get
+      -- case reconn of
+      --   Disconnected _ -> throwError DisconnectedError
+      --   Connected reconnArgs -> do
+      --     queryResult <-
+      --       lift
+      --         $ Common.gatherErrors
+      --             @Exception.Error @SQLite.SQLiteError
+      --             (QueryError <<< show)
+      --             (QueryError <<< show)
+      --             $ SQLite.query @outputRow
+      --                 reconnArgs.connection
+      --                 sqlArgs.stmt
+      --                 params
+
+      --     case queryResult of
+      --       Right rows -> pure rows
+      --       Left queryError
+      --         | sqlBetterToReconnect sqlArgs.flag ->
+      --           if reconnArgs.tries >= maxReconnectionTries then
+      --             throwError ReconnectionsEndError
+      --           else do
+      --             lift $ put $ BrokenConnection
+      --               { howTo: reconnArgs.howTo
+      --               , connection: reconnArgs.connection
+      --               , reason: "Failed execQuery: " <> show sql
+      --               , tries: reconnArgs.tries
+      --               }
+      --             throwError DisconnectedError
+      --         | otherwise -> throwError queryError
+      --   BrokenConnection _ -> throwError DisconnectedError
 
 
 defaultSQLiteOptions :: SQLite.Options
