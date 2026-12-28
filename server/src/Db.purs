@@ -164,7 +164,7 @@ class MonadQuery e m where
 
 
 class Monad m <= MonadConnection e m where
-  ensureConnected :: Sql -> ExceptT e m Unit
+  ensureConnected :: ExceptT e m Unit
 
 
 -- |Executes some SQL query `action` of type `ExceptT Error ...`
@@ -444,7 +444,7 @@ defaultSQLiteOptions = SQLite.defaultOptions
 
 instance MonadConnection Error SQLiteM
   where
-    ensureConnected (Sql sqlArgs) = do
+    ensureConnected = do
       {- Explanation of
       void $ lift $ runExceptT $ rollbackTransaction @Error @SQLiteM:
 
@@ -471,17 +471,15 @@ instance MonadConnection Error SQLiteM
             lift $ safeConnectSQLiteAndRemember
               reconnArgs.howTo
           maybe (pure unit) throwError mbConnectError
-        BrokenConnection reconnArgs
-          | sqlBetterToReconnect sqlArgs.flag -> do
-              if reconnArgs.tries >= maxReconnectionTries then
-                throwError ReconnectionsEndError
-              else do
-                mbConnectError <-
-                  lift $ safeReconnectSQLiteAndRemember
-                    reconnArgs.howTo
-                    (Just $ reconnArgs.connection /\ reconnArgs.tries)
-                maybe (pure unit) throwError mbConnectError
-          | otherwise -> throwError DisconnectedError
+        BrokenConnection reconnArgs -> do
+          if reconnArgs.tries >= maxReconnectionTries then
+            throwError ReconnectionsEndError
+          else do
+            mbConnectError <-
+              lift $ safeReconnectSQLiteAndRemember
+                reconnArgs.howTo
+                (Just $ reconnArgs.connection /\ reconnArgs.tries)
+            maybe (pure unit) throwError mbConnectError
 
 
 safeDisconnectSQLite :: SQLite.DB -> ExceptT Error Effect Unit
