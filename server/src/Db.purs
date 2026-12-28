@@ -16,16 +16,19 @@ import Effect.Exception as Exception
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
-import Data.Maybe (Maybe(..), maybe, fromMaybe)
+import Data.Maybe (Maybe(..), maybe, fromMaybe, isJust, isNothing)
 import Data.Newtype (class Newtype, unwrap)
 import Data.String.Common as StringCommon
+import Data.String.NonEmpty as StringNonEmpty
 import Data.Tuple (Tuple(..))
 import Data.Tuple.Nested ((/\), type (/\))
 import Data.Either (Either(..))
 import Data.Bifunctor (lmap, rmap, bimap)
 import Data.NonEmpty (NonEmpty)
 import Data.NonEmpty as NonEmpty
-import Data.Foldable (foldMap, foldl)
+import Data.Foldable (foldMap, foldl, length)
+import Data.FoldableWithIndex (foldMapWithIndex)
+import Data.Semigroup.Foldable (foldl1)
 import Data.List (List)
 import Data.List as List
 import Pathy (AbsFile)
@@ -95,6 +98,23 @@ data Error
   | ReconnectError String
 
 
+getErrorMessage :: Error -> Maybe StringNonEmpty.NonEmptyString
+getErrorMessage e =
+  case e of
+    (QueryError s) -> from s
+    (BeginError s) -> from s
+    (CommitError s) -> from s
+    (RollbackError s) -> from s
+    DisconnectedError -> Nothing
+    ReconnectionsEndError -> Nothing
+    (ConnectError s) -> from s
+    (InitError s) -> from s
+    (DisconnectError s) -> from s
+    (ReconnectError s) -> from s
+  where
+    from = StringNonEmpty.fromString <<< StringCommon.trim
+
+
 -- |Helper-function showing either only the name of error (if no message)
 -- |or the name and the message additionally (as "name: message")
 showErrorMessage :: String -> String -> String
@@ -128,13 +148,18 @@ instance Show Error where
 -- |ConnectError: c: QueryError: q1: QueryError: q2: BeginError: b
 -- |```
 stackErrorMessages :: Error -> Array Error -> Error -> Error
-stackErrorMessages resultError errorsHistory e =
+stackErrorMessages resultError errorsHistory lastError =
   let
+    resultErrorHasMessage = isJust $ getErrorMessage resultError
     strPrefix =
-      foldl
-        (\s e_i -> s <> ": " <> show e_i)
-        ""
-        (errorsHistory <> [e])
+      foldMapWithIndex
+        (\i e ->
+          case i of
+            0 | resultErrorHasMessage -> ": " <> show e
+              | otherwise             -> show e
+            _                         -> ": " <> show e
+        )
+        (errorsHistory <> [lastError])
   in
     mapErrorMessage (_ <> strPrefix) resultError
 
