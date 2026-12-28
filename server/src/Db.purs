@@ -450,17 +450,17 @@ instance MonadConnection Error SQLiteM
 
       rollbackTransaction :: ExceptT Error SQLiteM Unit
 
-      ---m--- ---------a--------
-      SQLiteM (Either Error Unit), ie,  m a  where a ~ Either Error Unit
+                  ---m--- ---------a--------
+      runExceptT: SQLiteM (Either Error Unit)  ~  m a
 
-      lift :: m a -> t m a   where
-        t ~ ExceptT Error, m ~ SQLiteM, a ~ Either Error Unit
+      lift :: m a -> t m a       i.e.
 
             ------t------ ---m--- ---------a---------
       lift: ExceptT Error SQLiteM (Either Error Unit)
 
-      `Either Error Unit` is now the ordinary result type a of the outer
-       `ExceptT`. It is NOT interpreted as an error by `lift`
+      `Either Error Unit` is now the ordinary result type `a` of the outer
+       `ExceptT`. It is NOT interpreted as an error by `lift` --
+      from error-position to the result-position. And ignore it with `void`
       -}
       void $ lift $ runExceptT $ rollbackTransaction @Error @SQLiteM
       reconn <- lift get
