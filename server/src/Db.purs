@@ -150,14 +150,14 @@ instance Show Error where
 stackErrorMessages :: Error -> Array Error -> Error -> Error
 stackErrorMessages resultError errorsHistory lastError =
   let
-    resultErrorHasMessage = isJust $ getErrorMessage resultError
+    -- resultErrorHasMessage = isJust $ getErrorMessage resultError
+    resultErrorWithoutMessage = isNothing $ getErrorMessage resultError
     strPrefix =
       foldMapWithIndex
         (\i e ->
           case i of
-            0 | resultErrorHasMessage -> ": " <> show e
-              | otherwise             -> show e
-            _                         -> ": " <> show e
+            0 | resultErrorWithoutMessage -> show e
+            _                             -> ": " <> show e
         )
         (errorsHistory <> [lastError])
   in
