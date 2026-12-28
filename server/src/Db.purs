@@ -18,6 +18,7 @@ import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
 import Data.Maybe (Maybe(..), maybe, fromMaybe)
 import Data.Newtype (class Newtype, unwrap)
+import Data.String.Common as StringCommon
 import Data.Tuple (Tuple(..))
 import Data.Tuple.Nested ((/\), type (/\))
 import Data.Either (Either(..))
@@ -93,27 +94,38 @@ data Error
   | DisconnectError String
   | ReconnectError String
 
+
+-- |Helper-function showing either only the name of error (if no message)
+-- |or the name and the message additionally (as "name: message")
+showErrorMessage :: String -> String -> String
+showErrorMessage errorName errorMessage =
+  let
+    errorMessage' = StringCommon.trim errorMessage
+    res =
+      if StringCommon.null errorMessage' then errorName
+      else errorName <> ": " <> errorMessage'
+  in res
+
+
 instance Show Error where
-  show (QueryError s) = "QueryError: " <> s
-  show (BeginError s) = "BeginError: " <> s
-  show (CommitError s) = "CommitError: " <> s
-  show (RollbackError s) = "RollbackError: " <> s
+  show (QueryError s) = showErrorMessage "QueryError" s
+  show (BeginError s) = showErrorMessage "BeginError" s
+  show (CommitError s) = showErrorMessage "CommitError" s
+  show (RollbackError s) = showErrorMessage "RollbackError" s
   show DisconnectedError = "DisconnectedError"
   show ReconnectionsEndError = "ReconnectionsEndError"
-  show (ConnectError s) = "ConnectError: " <> s
-  show (InitError s) = "InitError: " <> s
-  show (DisconnectError s) = "DisconnectError: " <> s
-  show (ReconnectError s) = "ReconnectError: " <> s
+  show (ConnectError s) = showErrorMessage "ConnectError" s
+  show (InitError s) = showErrorMessage "InitError" s
+  show (DisconnectError s) = showErrorMessage "DisconnectError" s
+  show (ReconnectError s) = showErrorMessage "ReconnectError" s
 
 
 -- |Makes the head of `prefix` as the result error, other error messages
 -- |are the pre-history of it:
 -- |
 -- |```
--- |l=fromFoldable [CommitError "commit", QueryError "query"]
--- |ne=NonEmpty (ConnectError "connect") l
--- |prefixError ne (BeginError "begin")
--- |ConnectError: connect: CommitError: commit: QueryError: query: BeginError: begin
+-- |> stackErrorMessages (ConnectError "c") [QueryError "q1", QueryError "q2"] (BeginError "b")
+-- |ConnectError: c: QueryError: q1: QueryError: q2: BeginError: b
 -- |```
 stackErrorMessages :: Error -> Array Error -> Error -> Error
 stackErrorMessages resultError errorsHistory e =
@@ -351,7 +363,7 @@ withReconnectable
    . Sql
   -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteM a)
   -> ExceptT Error SQLiteM a
-withReconnectable (Sql sql) someQuery = do
+withReconnectable (Sql sql) someQuery = do -- TODO rename markingBroken ?
   reconn <- lift get
   case reconn of
     Disconnected _ ->
