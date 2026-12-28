@@ -445,6 +445,24 @@ defaultSQLiteOptions = SQLite.defaultOptions
 instance MonadConnection Error SQLiteM
   where
     ensureConnected (Sql sqlArgs) = do
+      {- Explanation of
+      void $ lift $ runExceptT $ rollbackTransaction @Error @SQLiteM:
+
+      rollbackTransaction :: ExceptT Error SQLiteM Unit
+
+      ---m--- ---------a--------
+      SQLiteM (Either Error Unit), ie,  m a  where a ~ Either Error Unit
+
+      lift :: m a -> t m a   where
+        t ~ ExceptT Error, m ~ SQLiteM, a ~ Either Error Unit
+
+            ------t------ ---m--- ---------a---------
+      lift: ExceptT Error SQLiteM (Either Error Unit)
+
+      `Either Error Unit` is now the ordinary result type a of the outer
+       `ExceptT`. It is NOT interpreted as an error by `lift`
+      -}
+      void $ lift $ runExceptT $ rollbackTransaction @Error @SQLiteM
       reconn <- lift get
       case reconn of
         Connected _ -> pure unit
@@ -578,3 +596,211 @@ instance MonadTransaction Error SQLiteM
       execQuery_  $ mkSql RollbackSql "ROLLBACK;"
     commitTransaction =
       execQuery_ $ mkSql CommitSql "COMMIT;"
+
+{-
+Bro, fetched! This time I read the actual latest [`Db.purs` on GitHub](https://github.com/disco85/imgbrd/blob/main/server/src/Db.purs?utm_source=chatgpt.com), all 602 lines. We're looking at the same version now. 😎
+
+And I think your **third option is the best of the three**, with one refinement: I would make connection preparation part of the transaction boundary, but I would not make `ensureConnected` responsible for silently recovering arbitrary transaction failures.
+
+Let me explain why, based on the code that's actually there.
+
+## **What the current code does**
+
+Currently:
+
+- `execQuery_` and `execQuery` both call `withDisconnectableConnection`.
+- `withDisconnectableConnection` checks the state and either executes against the existing connection or fails. It does not reconnect.
+- `ensureConnected` is implemented, but nothing calls it.
+- `withTransaction` calls `beginTransaction`, then the action, then commit or rollback. It doesn't ensure a connection first.
+
+That's confirmed in the current source.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://raw.githubusercontent.com\&sz=32)
+
+GitHub
+
+
+
+## **Comparing your three options**
+
+### **1. The caller invokes&#x20;**`ensureConnected`
+
+```purescript
+ensureConnected
+withTransaction action
+```
+
+This is flexible, but the caller has to understand the connection lifecycle and remember to do it. Also, two calls might be accidentally separated by unrelated operations.
+
+I'd keep this capability available internally, but I wouldn't make it the normal application-level API.
+
+### **2. Every&#x20;**`execQuery`**&#x20;invokes&#x20;**`ensureConnected`
+
+I would reject this one.
+
+Consider:
+
+```purescript
+withTransaction do
+  execQuery insertSql params
+  execQuery updateSql params
+```
+
+If the first query succeeds and the connection breaks before the second, automatically reconnecting would execute the second query on a different connection. The transaction is no longer atomic.
+
+Even your proposed `ROLLBACK + reconnect` doesn't solve that: the second query would then continue after the failed transaction, unless you also abort the whole action.
+
+The query methods should not independently decide to abandon the connection on which their enclosing transaction is running.
+
+### **3.&#x20;**`withTransaction`**&#x20;ensures the connection once**
+
+My preferred option
+
+This matches the semantic boundary of a transaction:
+
+```purescript
+withTransaction action
+```
+
+Its sequence would be:
+
+1. Ensure a usable connection.
+2. Begin the transaction.
+3. Execute the action.
+4. Commit or roll back.
+
+No reconnection in the middle.
+
+If the connection breaks during the action, the transaction fails. The state becomes `BrokenConnection`, and the next independent operation can recover it.
+
+This also makes the public API nicer: callers don't need to remember an extra `ensureConnected` call for transactions.
+
+## **One important issue with your proposed rollback recovery**
+
+You said:
+
+> I only have to add ROLLBACK to ensureConnected (with ignoring of errors).
+
+I agree with the idea, but I'd refine the implementation.
+
+Your `ensureConnected` currently handles `BrokenConnection` like this:
+
+```purescript
+BrokenConnection reconnArgs
+  | sqlBetterToReconnect sqlArgs.flag -> do
+      ...
+      safeReconnectSQLiteAndRemember
+        reconnArgs.howTo
+        (Just $ reconnArgs.connection /\ reconnArgs.tries)
+```
+
+And `safeReconnectSQLite` currently closes the old handle before opening a new one.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://raw.githubusercontent.com\&sz=32)
+
+GitHub
+
+
+
+I'd make the recovery sequence:
+
+```plaintext
+BrokenConnection
+       |
+       v
+Try ROLLBACK on old connection
+       |
+       +---- success ----+
+       |                 |
+       +---- failure ----+
+                         |
+                         v
+                Close old connection
+                         |
+                         v
+                  Open new connection
+                         |
+                         v
+                      Connected
+```
+
+The rollback failure should not prevent reconnection. But I'd preserve its diagnostic information in logs or the connection's recovery reason.
+
+There is an unavoidable limitation: if the previous transaction's `COMMIT` succeeded but the connection failed before your application received the result, `ROLLBACK` cannot undo that commit. So this is best-effort cleanup, not a guarantee of transaction atomicity after connection loss.
+
+## **A refinement to the API**
+
+Since `ensureConnected` would now be called at an operation boundary, I would remove its `Sql` argument:
+
+```purescript
+class Monad m <= MonadConnection e m where
+  ensureConnected :: ExceptT e m Unit
+```
+
+Why? At that point we aren't deciding whether a particular SQL statement should reconnect. We're simply preparing the connection for a new independent operation.
+
+Then `ensureConnected` can have straightforward behavior:
+
+| State              | Action                          |
+| ------------------ | ------------------------------- |
+| `Connected`        | Do nothing                      |
+| `Disconnected`     | Connect                         |
+| `BrokenConnection` | Best-effort rollback, reconnect |
+
+This also means `sqlBetterToReconnect` no longer needs to control reconnection policy. You may still need a separate way to classify actual connection failures.
+
+**In fact, I noticed one issue in the current implementation:** `withDisconnectableConnection` only marks the connection `BrokenConnection` when `sqlBetterToReconnect` returns `true`. For `QuerySql` and `ExecSql`, it returns the SQLite error without changing the state. So a genuine connection failure during an ordinary query might leave the state marked `Connected`. We should eventually distinguish connection failures from ordinary SQL errors rather than relying solely on `SqlFlag`.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://raw.githubusercontent.com\&sz=32)
+
+GitHub
+
+
+
+## **My final proposed structure**
+
+**Application-level transaction**
+
+```purescript
+withTransaction action
+```
+
+Ensures connection once, then manages the transaction.
+
+**Connection preparation**
+
+```purescript
+ensureConnected
+```
+
+Connects or recovers a broken connection. Never retries the transaction action.
+
+**SQL execution**
+
+```purescript
+execQuery_ sql
+execQuery sql params
+```
+
+Uses the current connection. Never reconnects.
+
+**Transaction recovery**
+
+```purescript
+rollbackTransaction
+```
+
+Attempts rollback on the transaction's original connection; doesn't silently switch connections.
+
+For queries outside transactions, you can expose a separate high-level wrapper later:
+
+```purescript
+withConnection action
+```
+
+It would ensure the connection once and execute a group of operations. That gives you the flexibility of option 1 without forcing every caller to manage the connection manually.
+
+**So my vote: option 3 for transactions, plus a general&#x20;**`withConnection`**&#x20;boundary for non-transactional work. No reconnecting inside individual query methods.**
+
+I think this is the cleanest architecture you've considered so far.
+-}
