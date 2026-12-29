@@ -39,10 +39,6 @@ import Effect.Ref as Ref
 import Common as Common
 
 
--- TODO decide what to do with ensureConnected: the idea is to call
--- it sometimes/somewhere and for sqlBetterToReconnect - to do ROLLBACK
--- then reconnect
-
 -- |Will be executed on every connect to DB
 defaultInitStmt :: String
 defaultInitStmt =
@@ -343,7 +339,9 @@ mkHowToConnectSQLite file mbInitStmt =
 
 
 -- |The concrete type for which DB-related monads should be implemented.
--- |SQLite will have its own `st`
+-- |SQLite will have its own `st`:
+-- |    ------------action------------
+-- |DbM (ReaderT (Ref.Ref st) Effect a)
 newtype DbM st a = DbM (ReaderT (Ref.Ref st) Effect a)
 
 -- |Reads the state of `DbM` monad
@@ -412,6 +410,50 @@ instance
 -- |Alias for a type for which we implemented all DB related monads,
 -- |ie it is a concrete monad, for SQLite.
 type SQLiteDbM = DbM (Reconnectable SQLite.DB HowToConnectSQLite)
+
+
+{- |Creates Reader-based `SQLiteDbM` "monad" (actually the argument)
+for it. Its usage:
+
+  dbRef <- newSQLiteDbM howTo
+  runDbM dbRef do
+    ensureConnected
+    execQuery_ sql
+
+Alternative is:
+
+  newSQLiteDbM
+    :: HowToConnectSQLite
+    -> Effect (SQLiteDbM Unit -> Effect Unit)
+  newSQLiteDbM howTo = do
+    ref <- Ref.new $ Disconnected { howTo }
+    pure \action -> runDbM ref action
+
+And the usage of such alternative:
+
+  runSQLite <- newSQLiteDbM howTo
+  runSQLite do
+    ensureConnected
+    execQuery_ sql
+-}
+newSQLiteDbM
+  :: HowToConnectSQLite
+  -> Effect (Ref.Ref (Reconnectable SQLite.DB HowToConnectSQLite))
+newSQLiteDbM howTo =
+  Ref.new $ Disconnected { howTo }
+
+
+-- |Runs common `DbM` monad: in the `DbM` constructor there is a
+-- |reader monad: `Ref st -> Effect a`, so to "run" (evaluate!)
+-- |it I just should evaluate the function of the reader-monad:
+-- |it requires `Ref st` argument obviously.
+runDbM
+  :: forall st a
+   . Ref.Ref st
+  -> DbM st a
+  -> Effect a
+runDbM ref (DbM action) =
+  runReaderT action ref
 
 
 -- |Calls some SQL query `someQuery` passing it `SQLite.DB` low-level
