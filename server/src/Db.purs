@@ -124,9 +124,11 @@ showErrorMessage :: String -> String -> String
 showErrorMessage errorName errorMessage =
   let
     errorMessage' = StringCommon.trim errorMessage
+    errorName' = StringCommon.trim errorName
     res =
-      if StringCommon.null errorMessage' then errorName
-      else errorName <> ": " <> errorMessage'
+      if StringCommon.null errorMessage' then errorName'
+      else if StringCommon.null errorName' then errorMessage'
+      else errorName' <> ": " <> errorMessage'
   in res
 
 
@@ -153,7 +155,6 @@ instance Show Error where
 stackErrorMessages :: Error -> Array Error -> Error -> Error
 stackErrorMessages resultError errorsHistory lastError =
   let
-    -- resultErrorHasMessage = isJust $ getErrorMessage resultError
     resultErrorWithoutMessage = isNothing $ getErrorMessage resultError
     strPrefix =
       foldMapWithIndex
@@ -502,12 +503,12 @@ instance MonadConnection Error SQLiteDbM
 
       rollbackTransaction :: ExceptT Error SQLiteDbM Unit
 
-                  ---m--- ---------a--------
+                  ----m----  ---------a--------
       runExceptT: SQLiteDbM (Either Error Unit)  ~  m a
 
       lift :: m a -> t m a       i.e.
 
-            ------t------ ---m--- ---------a---------
+            ------t------ ----m---- ---------a---------
       lift: ExceptT Error SQLiteDbM (Either Error Unit)
 
       `Either Error Unit` is now the ordinary result type `a` of the outer
