@@ -554,8 +554,12 @@ instance MonadConnection Error SQLiteDbM
             maybe (pure unit) throwError mbConnectError
 
 
+-- FIXME also applies when action is a withTransaction
+-- FIXME computation. So QueryError might eventually be a
+-- FIXME slightly misleading name if it represents failures
+-- FIXME from transactions and other DB operations too.
 withReconnecting
-  :: forall e m a
+  :: forall @e @m @a
    . MonadConnection e m
   => Show e
   => ExceptT e m a
@@ -567,10 +571,23 @@ withReconnecting action = do
     wrapInError errorConstr e =
        stackErrorMessages (errorConstr "") [] $ Left $ show e
 
--- test_ :: ExceptT Error SQLiteDbM Unit
--- test_ =
---   withReconnecting @Error @SQLiteDbM $
---     execQuery_ (Sql ...)
+---------------- test of compilation --------------------------
+test_ :: ExceptT Error SQLiteDbM Unit
+test_ =
+  withReconnecting @Error @SQLiteDbM $
+    execQuery_ (mkSql QuerySql "")
+type MyRecord = { name::String, age::Int}
+test :: ExceptT Error SQLiteDbM (Array MyRecord)
+test =
+  withReconnecting @Error @SQLiteDbM $
+    execQuery (mkSql QuerySql "") {}
+testTransaction :: ExceptT Error SQLiteDbM Unit
+testTransaction =
+  withReconnecting @Error @SQLiteDbM $
+    withTransaction @Error @SQLiteDbM do
+      execQuery_ (mkSql QuerySql "")
+      execQuery_ (mkSql QuerySql "")
+--------------------------------------------------------------
 
 safeDisconnectSQLite :: SQLite.DB -> ExceptT Error Effect Unit
 safeDisconnectSQLite db =
