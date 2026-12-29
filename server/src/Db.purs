@@ -214,13 +214,13 @@ class
 class MonadQuery e m where
     execQuery_ :: Sql -> ExceptT e m Unit
     execQuery
-        :: forall inputRow outputRow rl
-         . RowToList outputRow rl
-        => Decode (Array (Record outputRow))
-        => Encode (Record inputRow)
-        => Sql
-        -> Record inputRow
-        -> ExceptT e m (Array (Record outputRow))
+      :: forall inputRow outputRow rl
+       . RowToList outputRow rl
+      => Decode (Array (Record outputRow))
+      => Encode (Record inputRow)
+      => Sql
+      -> Record inputRow
+      -> ExceptT e m (Array (Record outputRow))
 
 
 class Monad m <= MonadConnection e m where
@@ -423,8 +423,8 @@ withMarkingBroken
    . Sql
   -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
   -> ExceptT Error SQLiteDbM a
-withMarkingBroken (Sql sql) someQuery = do -- TODO rename markingBroken ?
-  reconn <- lift getState                  -- TODO ensure => reconnecting
+withMarkingBroken (Sql sql) someQuery = do
+  reconn <- lift getState
   case reconn of
     Disconnected _ ->
       throwError DisconnectedError
