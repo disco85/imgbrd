@@ -21,6 +21,7 @@ import Effect.Class (liftEffect, class MonadEffect)
 import Data.Maybe (Maybe(..), maybe, fromMaybe, isJust, isNothing)
 import Data.Newtype (class Newtype, unwrap)
 import Data.String.Common as StringCommon
+import Data.String.Pattern as StringPattern
 import Data.String.NonEmpty as StringNonEmpty
 import Data.Tuple (Tuple(..))
 import Data.Tuple.Nested ((/\), type (/\))
@@ -151,6 +152,13 @@ instance Show Error where
 -- |```
 -- |> stackErrorMessages (ConnectError "c") [QueryError "q1", QueryError "q2"] (BeginError "b")
 -- |ConnectError: c: QueryError: q1: QueryError: q2: BeginError: b
+-- |
+-- |> stackErrorMessages (ConnectError "") [QueryError "q1",QueryError "q2"] (BeginError "b")
+-- |ConnectError: QueryError: q1: QueryError: q2: BeginError: b
+-- |
+-- |XXX Prefixing with the same error and without a message does not duplicate it
+-- |> stackErrorMessages (ConnectError "") [ConnectError "q1",QueryError "q2"] (BeginError "b")
+-- |ConnectError: q1: QueryError: q2: BeginError: b
 -- |```
 stackErrorMessages :: Error -> Array Error -> Error -> Error
 stackErrorMessages resultError errorsHistory lastError =
@@ -164,8 +172,19 @@ stackErrorMessages resultError errorsHistory lastError =
             _                             -> ": " <> show e
         )
         (errorsHistory <> [lastError])
+    strPrefix' =
+      if isNothing (getErrorMessage resultError)
+      then
+        let
+          resultErrorName = show $ mapErrorMessage (const "") resultError
+        in
+          StringCommon.replace
+            (StringPattern.Pattern $ resultErrorName <> ": ")
+            (StringPattern.Replacement "")
+            strPrefix
+      else strPrefix
   in
-    mapErrorMessage (_ <> strPrefix) resultError
+    mapErrorMessage (_ <> strPrefix') resultError
 
 
 mapErrorMessage :: (String -> String) -> Error -> Error
