@@ -11,6 +11,8 @@ import Control.Monad.Error.Class
   (liftEither, try, class MonadThrow, class MonadError)
 import Control.Monad.State.Trans
   (StateT(..), class MonadState, get, put)
+import Control.Monad.Reader.Trans (ReaderT(..), ask, runReaderT)
+import Control.Monad.Reader.Class (class MonadAsk)
 import Prim.RowList (class RowToList)
 import Effect.Exception as Exception
 import Effect (Effect)
@@ -32,6 +34,7 @@ import Data.Semigroup.Foldable (foldl1)
 import Data.List (List)
 import Data.List as List
 import Pathy (AbsFile)
+import Effect.Ref as Ref
 import Common as Common
 
 
@@ -319,14 +322,32 @@ mkHowToConnectSQLite file mbInitStmt =
   , initStmt: fromMaybe defaultInitStmt mbInitStmt }
 
 
-newtype DbM st a = DbM (StateT st Effect a)
+-- |The concrete type for which DB-related monads should be implemented.
+-- |SQLite will have its own `st`
+newtype DbM st a = DbM (ReaderT (Ref.Ref st) Effect a)
+
+-- |Reads the state of `DbM` monad
+getState :: forall st. DbM st st
+getState = DbM do
+  ref <- ask
+  lift $ Ref.read ref
+
+-- |Modifies the state inside `DbM` monad
+putState :: forall st. st -> DbM st Unit
+putState state = DbM do
+  ref <- ask
+  lift $ Ref.write state ref
 
 derive newtype instance Functor (DbM st)
 derive newtype instance Apply (DbM st)
 derive newtype instance Applicative (DbM st)
 derive newtype instance Bind (DbM st)
 derive newtype instance Monad (DbM st)
-derive newtype instance MonadState st (DbM st)
+derive newtype instance MonadAsk (Ref.Ref st) (DbM st)
+
+-- instance MonadAsk st (DbM st) where
+--   ask =
+
 -- XXX we need this instance, bcs we can use `SQLite.exec` inside
 -- `MonadQuery e m` (in its `execQuery_`) but the type of `exec` is
 --   :: forall m. MonadEffect m
@@ -364,19 +385,13 @@ instance
     (DbM st)
     Exception.Error
   where
-    exhibitExceptions (DbM (StateT action)) =
-      DbM $ StateT \state -> do
-        result <- Exception.try (action state)
-        pure case result of
-          Left err ->
-            Tuple (Left err) state
-          Right (Tuple a newState) ->
-            Tuple (Right a) newState
+    exhibitExceptions (DbM (ReaderT action)) =
+      DbM $ ReaderT $ Exception.try <<< action
 
 
 -- |Alias for a type for which we implemented all DB related monads,
 -- |ie it is a concrete monad, for SQLite.
-type SQLiteM = DbM (Reconnectable SQLite.DB HowToConnectSQLite)
+type SQLiteDbM = DbM (Reconnectable SQLite.DB HowToConnectSQLite)
 
 
 -- |Calls some SQL query `someQuery` passing it `SQLite.DB` low-level
@@ -386,10 +401,10 @@ type SQLiteM = DbM (Reconnectable SQLite.DB HowToConnectSQLite)
 withReconnectable
   :: forall a
    . Sql
-  -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteM a)
-  -> ExceptT Error SQLiteM a
+  -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
+  -> ExceptT Error SQLiteDbM a
 withReconnectable (Sql sql) someQuery = do -- TODO rename markingBroken ?
-  reconn <- lift get
+  reconn <- lift getState                  -- TODO ensure => reconnecting
   case reconn of
     Disconnected _ ->
       throwError DisconnectedError
@@ -411,7 +426,7 @@ withReconnectable (Sql sql) someQuery = do -- TODO rename markingBroken ?
             if reconnArgs.tries >= maxReconnectionTries then
               throwError ReconnectionsEndError
             else do
-              lift $ put $ BrokenConnection
+              lift $ putState $ BrokenConnection
                 { howTo: reconnArgs.howTo
                 , connection: reconnArgs.connection
                 , reason: "Failed query: " <> show sql
@@ -421,7 +436,7 @@ withReconnectable (Sql sql) someQuery = do -- TODO rename markingBroken ?
           | otherwise -> throwError queryError
 
 
-instance MonadQuery Error SQLiteM
+instance MonadQuery Error SQLiteDbM
   where
     execQuery_ sql@(Sql sqlArgs) =
       withReconnectable sql \connection ->
@@ -466,7 +481,7 @@ instance MonadQuery Error SQLiteM
       => Encode (Record inputRow)
       => Sql
       -> Record inputRow
-      -> ExceptT Error SQLiteM (Array (Record outputRow))
+      -> ExceptT Error SQLiteDbM (Array (Record outputRow))
     execQuery sql@(Sql sqlArgs) params =
       withReconnectable sql \connection ->
         SQLite.query @outputRow
@@ -479,28 +494,28 @@ defaultSQLiteOptions :: SQLite.Options
 defaultSQLiteOptions = SQLite.defaultOptions
 
 
-instance MonadConnection Error SQLiteM
+instance MonadConnection Error SQLiteDbM
   where
     ensureConnected = do
       {- Explanation of
-      void $ lift $ runExceptT $ rollbackTransaction @Error @SQLiteM:
+      void $ lift $ runExceptT $ rollbackTransaction @Error @SQLiteDbM:
 
-      rollbackTransaction :: ExceptT Error SQLiteM Unit
+      rollbackTransaction :: ExceptT Error SQLiteDbM Unit
 
                   ---m--- ---------a--------
-      runExceptT: SQLiteM (Either Error Unit)  ~  m a
+      runExceptT: SQLiteDbM (Either Error Unit)  ~  m a
 
       lift :: m a -> t m a       i.e.
 
             ------t------ ---m--- ---------a---------
-      lift: ExceptT Error SQLiteM (Either Error Unit)
+      lift: ExceptT Error SQLiteDbM (Either Error Unit)
 
       `Either Error Unit` is now the ordinary result type `a` of the outer
        `ExceptT`. It is NOT interpreted as an error by `lift` --
       from error-position to the result-position. And ignore it with `void`
       -}
-      void $ lift $ runExceptT $ rollbackTransaction @Error @SQLiteM
-      reconn <- lift get
+      void $ lift $ runExceptT $ rollbackTransaction @Error @SQLiteDbM
+      reconn <- lift getState
       case reconn of
         Connected _ -> pure unit
         Disconnected reconnArgs -> do
@@ -585,7 +600,7 @@ safeConnectSQLite (HowToConnectSQLite howTo) = do
 safeReconnectSQLiteAndRemember
   :: HowToConnectSQLite
   -> Maybe (SQLite.DB /\ Int)
-  -> SQLiteM (Maybe Error)
+  -> SQLiteDbM (Maybe Error)
 safeReconnectSQLiteAndRemember howTo mbOldConnectionInfo = do
   let mbDb /\ mbOldTries =
         case mbOldConnectionInfo of
@@ -597,16 +612,16 @@ safeReconnectSQLiteAndRemember howTo mbOldConnectionInfo = do
   case connectResult of
     Left e -> pure $ Just e
     Right db -> do
-      DbM $ put $ Connected
+      putState $ Connected
         {
           howTo: howTo
         , connection: db
-        , tries: maybe 0 (_ +1) mbOldTries
+        , tries: maybe 0 (_ + 1) mbOldTries
         }
       pure Nothing
 
 
-safeConnectSQLiteAndRemember :: HowToConnectSQLite -> SQLiteM (Maybe Error)
+safeConnectSQLiteAndRemember :: HowToConnectSQLite -> SQLiteDbM (Maybe Error)
 safeConnectSQLiteAndRemember howTo
   = safeReconnectSQLiteAndRemember howTo Nothing
 
@@ -623,7 +638,7 @@ safeReconnectSQLite howTo db = do
   safeConnectSQLite howTo
 
 
-instance MonadTransaction Error SQLiteM
+instance MonadTransaction Error SQLiteDbM
   where
     beginTransaction =
       execQuery_ $ mkSql BeginSql "BEGIN;"
