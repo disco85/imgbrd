@@ -25,7 +25,7 @@ import Data.String.Pattern as StringPattern
 import Data.String.NonEmpty as StringNonEmpty
 import Data.Tuple (Tuple(..))
 import Data.Tuple.Nested ((/\), type (/\))
-import Data.Either (Either(..))
+import Data.Either (Either(..), either)
 import Data.Bifunctor (lmap, rmap, bimap)
 import Data.NonEmpty (NonEmpty)
 import Data.NonEmpty as NonEmpty
@@ -160,7 +160,7 @@ instance Show Error where
 -- |> stackErrorMessages (ConnectError "") [ConnectError "q1",QueryError "q2"] (BeginError "b")
 -- |ConnectError: q1: QueryError: q2: BeginError: b
 -- |```
-stackErrorMessages :: Error -> Array Error -> Error -> Error
+stackErrorMessages :: Error -> Array Error -> Either String Error -> Error
 stackErrorMessages resultError errorsHistory lastError =
   let
     resultErrorWithoutMessage = isNothing $ getErrorMessage resultError
@@ -168,10 +168,10 @@ stackErrorMessages resultError errorsHistory lastError =
       foldMapWithIndex
         (\i e ->
           case i of
-            0 | resultErrorWithoutMessage -> show e
-            _                             -> ": " <> show e
+            0 | resultErrorWithoutMessage -> e
+            _                             -> ": " <> e
         )
-        (errorsHistory <> [lastError])
+        (map show errorsHistory <> [either identity show lastError])
     strPrefix' =
       if isNothing (getErrorMessage resultError)
       then
@@ -295,7 +295,7 @@ callRollbackTransaction originalError = do
       rollbackTransaction
   pure $ case rollbackResult of
     Left rollbackError ->
-      stackErrorMessages originalError [] rollbackError
+      stackErrorMessages originalError [] (Right rollbackError)
     Right _ -> originalError
 
 
@@ -599,11 +599,11 @@ safeConnectSQLite (HowToConnectSQLite howTo) = do
       -- Initialization failed: close the handle!
       withExceptT
         -- ConnectError: ... InitError: ... DisconnectError
-        (stackErrorMessages resultError [initError])
+        (stackErrorMessages resultError [initError] <<< Right)
         (safeDisconnectSQLite db)  -- Not failed? Then the next:
       throwError
         -- ConnectError: ... InitError: ...
-        (stackErrorMessages resultError [] initError)
+        (stackErrorMessages resultError [] $ Right initError)
 
 
 -- |Reconnects and initializes SQLite db but also remembers it in
@@ -653,7 +653,10 @@ safeReconnectSQLite
   -> ExceptT Error Effect SQLite.DB
 safeReconnectSQLite howTo db = do
   withExceptT
-    (stackErrorMessages (ReconnectError "Cannot reconnect SQLite") [])
+    (stackErrorMessages
+      (ReconnectError "Cannot reconnect SQLite")
+      []
+    <<< Right)
     (safeDisconnectSQLite db)
   safeConnectSQLite howTo
 
