@@ -371,14 +371,14 @@ derive newtype instance MonadEffect (DbM st)
 -- `execQuery_`. Well, I will `lift` it there: from DbM... to
 -- (ExceptT Error (DbM (Reconnectable DB))) - the type of
 -- do-block inside `execQuery_`. How to write it -
--- exhibitExceptions's arg is `DbM (StateT st Effect a)`,
--- and `StateT` is function :: st -> Effect a , under
--- `StateT` constructor. The function can fail, so we write
--- our own function (under StateT + DbM), which will call
+-- exhibitExceptions's arg is `DbM (ReaderT st Effect a)`,
+-- and `ReaderT` is function :: st -> Effect a , under
+-- `ReaderT` constructor. The function can fail, so we write
+-- our own function (under ReaderT + DbM), which will call
 -- the original function: \state -> ... (action state),
--- where `state` is `conn`. And we catch errors of the called
--- original function with `try`, process them and put into
--- the state `Left err|Rigth a`.
+-- where `state` (for ReaderT the term is environment, not "state")
+-- is `conn`. And we catch errors of the called original function
+-- with `try`, process them and put into the state `Left err|Rigth a`.
 -- XXX it is for any `conn`, ie, `DbM anything`
 instance
   Common.ExhibitExceptions
@@ -398,12 +398,12 @@ type SQLiteDbM = DbM (Reconnectable SQLite.DB HowToConnectSQLite)
 -- |connection, taking into account that it can be broken, disconnected -
 -- |it fails in this case. If `someQuery` fails, this function then
 -- |will mark the connection in the state as `BrokenConnection`
-withReconnectable
+withMarkingBroken
   :: forall a
    . Sql
   -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
   -> ExceptT Error SQLiteDbM a
-withReconnectable (Sql sql) someQuery = do -- TODO rename markingBroken ?
+withMarkingBroken (Sql sql) someQuery = do -- TODO rename markingBroken ?
   reconn <- lift getState                  -- TODO ensure => reconnecting
   case reconn of
     Disconnected _ ->
@@ -439,7 +439,7 @@ withReconnectable (Sql sql) someQuery = do -- TODO rename markingBroken ?
 instance MonadQuery Error SQLiteDbM
   where
     execQuery_ sql@(Sql sqlArgs) =
-      withReconnectable sql \connection ->
+      withMarkingBroken sql \connection ->
         SQLite.exec
           connection
           sqlArgs.stmt
@@ -483,7 +483,7 @@ instance MonadQuery Error SQLiteDbM
       -> Record inputRow
       -> ExceptT Error SQLiteDbM (Array (Record outputRow))
     execQuery sql@(Sql sqlArgs) params =
-      withReconnectable sql \connection ->
+      withMarkingBroken sql \connection ->
         SQLite.query @outputRow
           connection
           sqlArgs.stmt
