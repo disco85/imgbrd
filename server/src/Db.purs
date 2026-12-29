@@ -561,12 +561,16 @@ withReconnecting
   => ExceptT e m a
   -> ExceptT Error m a
 withReconnecting action = do
-  withExceptT wrapInConnectError ensureConnected
-  withExceptT wrapInConnectError action
+  withExceptT (wrapInError ConnectError) ensureConnected
+  withExceptT (wrapInError QueryError) action
   where
-    wrapInConnectError e =
-       stackErrorMessages (ConnectError "") [] $ Left $ show e
+    wrapInError errorConstr e =
+       stackErrorMessages (errorConstr "") [] $ Left $ show e
 
+-- test_ :: ExceptT Error SQLiteDbM Unit
+-- test_ =
+--   withReconnecting @Error @SQLiteDbM $
+--     execQuery_ (Sql ...)
 
 safeDisconnectSQLite :: SQLite.DB -> ExceptT Error Effect Unit
 safeDisconnectSQLite db =
