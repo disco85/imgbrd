@@ -18,6 +18,8 @@ import Effect.Exception as Exception
 import Effect (Effect)
 import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
+import Node.FS.Aff as FSAff
+import Node.FS.Sync as FSSync-- (exists)
 import Data.Maybe (Maybe(..), maybe, fromMaybe, isJust, isNothing)
 import Data.Newtype (class Newtype, unwrap)
 import Data.String.Common as StringCommon
@@ -98,6 +100,8 @@ data Error
   | InitError String
   | DisconnectError String
   | ReconnectError String
+  -- |Database from schema creation error
+  | CreateError String
 
 
 instance TermMessage.Unmake Error where
@@ -123,6 +127,8 @@ instance TermMessage.Unmake Error where
     "DisconnectError" /\ DisconnectError /\ Just s
   unmake (ReconnectError s) =
     "ReconnectError" /\ ReconnectError /\ Just s
+  unmake (CreateError s) =
+    "CreateError" /\ CreateError /\ Just s
 
 
 instance Show Error where
@@ -253,6 +259,12 @@ data Reconnectable db howTo
         -- |Number of reconnection attempts already made.
       , tries      :: Int
       }
+
+howToConnect :: forall db howTo. Reconnectable db howTo -> howTo
+howToConnect (Disconnected args) = args.howTo
+howToConnect (Connected args) = args.howTo
+howToConnect (BrokenConnection args) = args.howTo
+
 
 -- |Explains how to connect SQLite DB
 newtype HowToConnectSQLite = HowToConnectSQLite
@@ -691,3 +703,68 @@ instance MonadTransaction Error SQLiteDbM
     commitTransaction =
       execQuery_ $ mkSql CommitSql "COMMIT;"
 
+
+class MonadCreate e m where
+  create :: ExceptT e m Unit
+
+
+instance MonadCreate Error SQLiteDbM where
+  create = do
+    reconn <- lift getState
+    let (HowToConnectSQLite howTo) = howToConnect reconn
+        sDbFilePath = Common.showPath howTo.file
+
+    dbExists <- liftEffect $ FSSync.exists sDbFilePath
+    when dbExists $
+      throwError $ CreateError $
+        "SQLite DB file "
+          <> sDbFilePath
+          <> " already exists in this directory"
+
+    pure unit  -- TODO
+
+
+schema :: String
+schema = """
+CREATE TABLE boards (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL
+);
+
+CREATE TABLE threads (
+    id INTEGER PRIMARY KEY,
+    board_id INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    bumped_at INTEGER NOT NULL,
+    locked INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (board_id) REFERENCES boards(id)
+);
+
+CREATE TABLE posts (
+    id INTEGER PRIMARY KEY,
+    thread_id INTEGER NOT NULL,
+    author_id INTEGER,
+    created_at INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    is_op INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (thread_id) REFERENCES threads(id)
+);
+
+CREATE TABLE attachments (
+    id INTEGER PRIMARY KEY,
+    post_id INTEGER NOT NULL,
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    file_size INTEGER NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    FOREIGN KEY (post_id) REFERENCES posts(id)
+);
+
+CREATE INDEX idx_threads_board_bump
+ON threads(board_id, bumped_at DESC);
+
+CREATE INDEX idx_posts_thread
+ON posts(thread_id, id);
+"""

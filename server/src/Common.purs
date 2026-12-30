@@ -6,6 +6,7 @@ import Effect (Effect)
 import Effect.Now as Now
 import Effect.Exception (error)
 import Effect.Exception as Exception
+import Effect.Class (liftEffect)
 import Effect.Aff (Aff)
 import Effect.Aff as Aff
 import Foreign as Foreign
@@ -20,12 +21,15 @@ import Data.Int (ceil, toNumber)
 import Data.Maybe (Maybe(..), maybe)
 import Data.Map as Map
 import Data.Tuple (Tuple(..))
+import Data.Tuple.Nested ((/\), type (/\))
 import Data.Time.Duration (Seconds(..), Milliseconds(..))
 -- import Data.Ord as Ord
 import Pathy.Printer as PathyPrinter
 import Pathy.Phantom as PathyPhantom
 import Pathy.Parser as PathyParser
-import Pathy (Path, SandboxedPath, Abs, File, AbsDir)
+import Pathy
+  (Path, SandboxedPath, Abs, File, AbsFile, AnyFile
+  ,AbsDir, RelFile, rootDir, (</>), sandbox)
 import Node.Process as Process
 import Node.Platform as Platform
 import Simple.JSON as JSON
@@ -174,7 +178,7 @@ getCwd = do
 
 
 -- |Path to cfg file
-type CfgPath = SandboxedPath Abs File
+type AppResourcePath = SandboxedPath Abs File
 
 
 -- |Exhibits, seizes and makes exceptions explicit as `Either` -
@@ -221,3 +225,32 @@ mergeErrors
   -> ExceptT e m a
 mergeErrors mapException mapError action =
   ExceptT $ gatherErrors mapException mapError action
+
+
+-- |Tries to return the `AppResourcePath` (safe/sandboxed abs path to file)
+-- |from `AnyFile`, eg, passed to CLI options if (if it was really passed).
+-- |If it was not, the default file name is used in the CWD.
+-- |In the case of passed abs file as `mbAnyFile`, it just converts it to
+-- |`AppResourcePath` (sandboxed path).
+-- |XXX Ie, now we return it in CWD if it is relative, but in the future
+-- |it can be data dir of the application
+recognizePath
+  :: RelFile -> Maybe AnyFile -> ExceptT String Effect AppResourcePath
+recognizePath defaultFileName mbAnyFile = do
+  cwd <- liftEffect $ getCwd
+  let
+    (sandboxDir /\ plainFilePath) =
+      case mbAnyFile of
+        Just (Left f)  -> rootDir /\ f
+        Just (Right f) -> cwd /\ (cwd </> f)
+        Nothing        -> cwd /\ (cwd </> defaultFileName)
+
+    resCfgPath = sandbox sandboxDir plainFilePath
+
+  case resCfgPath of
+    Nothing -> throwError
+               $ "Cannot sandbox the path "
+              <> showPath plainFilePath
+              <> " in sandbox dir "
+              <> showPath sandboxDir
+    Just r -> pure r

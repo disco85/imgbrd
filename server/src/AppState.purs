@@ -22,6 +22,7 @@ import Data.Newtype (class Newtype)
 import Node.Process as Process
 import AntiDdos as AntiDdos
 import Cfg as Cfg
+import Db as Db
 import Common as Common
 
 

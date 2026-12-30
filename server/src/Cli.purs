@@ -8,7 +8,6 @@ module Cli
   -- , GlobalOptions(..)
   , Command(..)
   , runCli
-  , getCfgPath
   , getInitDir
   ) where
 
@@ -191,31 +190,6 @@ parserInfo =
 -- |running the application
 runCli :: Effect Options
 runCli = O.execParser parserInfo
-
-
--- |Tries to return the `CfgPath` (path to config file) from `AnyFile`
--- |passed to CLI options if (if it was really passed). If it was not,
--- |the default config file name is used in the CWD
-getCfgPath
-  :: Maybe AnyFile -> ExceptT String Effect Common.CfgPath
-getCfgPath mbAnyCfgFile = do
-  cwd <- liftEffect $ Common.getCwd
-  let
-    (sandboxDir /\ plainCfgPath) =
-      case mbAnyCfgFile of
-        Just (Left f)  -> rootDir /\ f
-        Just (Right f) -> cwd /\ (cwd </> f)
-        Nothing        -> cwd /\ (cwd </> Const.cfgFileName)
-
-    resCfgPath = sandbox sandboxDir plainCfgPath
-
-  case resCfgPath of
-    Nothing -> throwError
-               $ "Cannot sandbox config path "
-              <> Common.showPath plainCfgPath
-              <> " in sandbox dir "
-              <> Common.showPath sandboxDir
-    Just r -> pure r
 
 
 -- |Get init dir passed to CLI, but as `AbsDir`

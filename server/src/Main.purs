@@ -33,12 +33,14 @@ import Cfg as Cfg
 
 data Error
   = CfgPathError String
+  | DbPathError String
   | WriteCfgError String
   | AppEnvError String
   | ExceptionError String
 
 instance Show Error where
   show (CfgPathError s) = "CfgPathError: " <> s
+  show (DbPathError s) = "DbPathError: s" <> s
   show (WriteCfgError s) = "WriteCfgError: " <> s
   show (AppEnvError s) = "AppEnvError: " <> s
   show (ExceptionError s) = "ExceptionError: " <> s
@@ -109,7 +111,7 @@ doRunCommand runOptions =
     cfgPath <-
       mapExceptT liftEffect
         $ withExceptT CfgPathError
-            (Cli.getCfgPath runOptions.cfgFilePath)
+            (Common.recognizePath Const.cfgFileName runOptions.cfgFilePath)
     appSt <-
       withExceptT
         (AppEnvError <<< show)
@@ -136,7 +138,16 @@ doInitCommand initOptions =
     cfgPath <-
       mapExceptT liftEffect
         $ withExceptT CfgPathError
-        $ Cli.getCfgPath (Just $ Left $ initDir </> Const.cfgFileName)
+        $ Common.recognizePath
+            Const.cfgFileName
+            (Just $ Left $ initDir </> Const.cfgFileName)
+
+    dbPath <-
+      mapExceptT liftEffect
+        $ withExceptT DbPathError
+        $ Common.recognizePath
+            Const.dbFileName
+            (Just $ Left $ initDir </> Const.dbFileName)
 
     withExceptT
       (WriteCfgError <<< show)
