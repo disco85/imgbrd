@@ -470,11 +470,6 @@ instance
     (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
     a
   where
--- withMarkingBroken
---   :: forall a
---    . Sql
---   -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
---   -> ExceptT Error SQLiteDbM a
     withMarkingBroken (Sql sql) someQuery = do
       reconn <- lift getState
       case reconn of
@@ -511,15 +506,10 @@ instance
 instance MonadQuery Error SQLiteDbM
   where
     execQuery_ sql@(Sql sqlArgs) =
-      -- withMarkingBroken @SQLiteDbM @(SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM Unit) @Unit sql
       withMarkingBroken sql \connection ->
         SQLite.exec connection sqlArgs.stmt
         :: ExceptT SQLite.SQLiteError SQLiteDbM Unit
 
-      -- withMarkingBroken sql \connection ->
-      --   SQLite.exec
-      --     connection
-      --     sqlArgs.stmt
 
     {- |Executes queries returning rows and optionally with parameters.
 
@@ -567,12 +557,6 @@ instance MonadQuery Error SQLiteDbM
                SQLite.SQLiteError
                SQLiteDbM
                (Array (Record outputRow))
-
-      -- withMarkingBroken sql \connection ->
-      --   SQLite.query @outputRow
-      --     connection
-      --     sqlArgs.stmt
-      --     params
 
 
 defaultSQLiteOptions :: SQLite.Options
