@@ -162,8 +162,8 @@ doInitCommand initOptions =
       (CreateDbError <<< show @Db.Error) $ do -- in ExceptT
         let howTo = Db.mkHowToConnectSQLite dbPath Nothing
         dbRef <- liftEffect $ Db.newSQLiteDbM howTo
-        ExceptT $
-          liftEffect                -- Effect Left/Right -> Aff Left/Right
+        ExceptT
+          $ liftEffect              -- Effect Left/Right -> Aff Left/Right
           $ Db.runDbM dbRef         -- Effect Left/Right
           $ runExceptT              -- m (Either ..), m ~ SQLiteDbM/DbM
           $ Db.create @Db.Error @Db.SQLiteDbM  -- use instance for SQLiteDb!
