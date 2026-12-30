@@ -36,6 +36,7 @@ import Data.List (List)
 import Data.List as List
 import Pathy (AbsFile)
 import Effect.Ref as Ref
+import TermMessage as TermMessage
 import Common as Common
 
 
@@ -99,105 +100,33 @@ data Error
   | ReconnectError String
 
 
-getErrorMessage :: Error -> Maybe StringNonEmpty.NonEmptyString
-getErrorMessage e =
-  case e of
-    (QueryError s) -> from s
-    (BeginError s) -> from s
-    (CommitError s) -> from s
-    (RollbackError s) -> from s
-    DisconnectedError -> Nothing
-    ReconnectionsEndError -> Nothing
-    (ConnectError s) -> from s
-    (ReconnectingError s) -> from s
-    (InitError s) -> from s
-    (DisconnectError s) -> from s
-    (ReconnectError s) -> from s
-  where
-    from = StringNonEmpty.fromString <<< StringCommon.trim
-
-
--- |Helper-function showing either only the name of error (if no message)
--- |or the name and the message additionally (as "name: message")
-showErrorMessage :: String -> String -> String
-showErrorMessage errorName errorMessage =
-  let
-    errorMessage' = StringCommon.trim errorMessage
-    errorName' = StringCommon.trim errorName
-    res =
-      if StringCommon.null errorMessage' then errorName'
-      else if StringCommon.null errorName' then errorMessage'
-      else errorName' <> ": " <> errorMessage'
-  in res
+instance TermMessage.Unmake Error where
+  unmake (QueryError s) =
+    "QueryError" /\ QueryError /\ Just s
+  unmake (BeginError s) =
+    "BeginError" /\ BeginError /\ Just s
+  unmake (CommitError s) =
+    "CommitError" /\ CommitError /\ Just s
+  unmake (RollbackError s) =
+    "RollbackError" /\ RollbackError /\ Just s
+  unmake DisconnectedError =
+    "DisconnectedError" /\ const DisconnectedError /\ Nothing
+  unmake ReconnectionsEndError =
+    "ReconnectionsEndError" /\ const ReconnectionsEndError /\ Nothing
+  unmake (ConnectError s) =
+    "ConnectError" /\ ConnectError /\ Just s
+  unmake (ReconnectingError s) =
+    "ReconnectingError" /\ ReconnectingError /\ Just s
+  unmake (InitError s) =
+    "InitError" /\ InitError /\ Just s
+  unmake (DisconnectError s) =
+    "DisconnectError" /\ DisconnectError /\ Just s
+  unmake (ReconnectError s) =
+    "ReconnectError" /\ ReconnectError /\ Just s
 
 
 instance Show Error where
-  show (QueryError s) = showErrorMessage "QueryError" s
-  show (BeginError s) = showErrorMessage "BeginError" s
-  show (CommitError s) = showErrorMessage "CommitError" s
-  show (RollbackError s) = showErrorMessage "RollbackError" s
-  show DisconnectedError = "DisconnectedError"
-  show ReconnectionsEndError = "ReconnectionsEndError"
-  show (ConnectError s) = showErrorMessage "ConnectError" s
-  show (ReconnectingError s) = showErrorMessage "ReconnectingError" s
-  show (InitError s) = showErrorMessage "InitError" s
-  show (DisconnectError s) = showErrorMessage "DisconnectError" s
-  show (ReconnectError s) = showErrorMessage "ReconnectError" s
-
-
--- |Makes the head of `prefix` as the result error, other error messages
--- |are the pre-history of it:
--- |
--- |```
--- |> stackErrorMessages (ConnectError "c") [QueryError "q1", QueryError "q2"] (BeginError "b")
--- |ConnectError: c: QueryError: q1: QueryError: q2: BeginError: b
--- |
--- |> stackErrorMessages (ConnectError "") [QueryError "q1",QueryError "q2"] (BeginError "b")
--- |ConnectError: QueryError: q1: QueryError: q2: BeginError: b
--- |
--- |XXX Prefixing with the same error and without a message does not duplicate it
--- |> stackErrorMessages (ConnectError "") [ConnectError "q1",QueryError "q2"] (BeginError "b")
--- |ConnectError: q1: QueryError: q2: BeginError: b
--- |```
-stackErrorMessages :: Error -> Array Error -> Either String Error -> Error
-stackErrorMessages resultError errorsHistory lastError =
-  let
-    resultErrorWithoutMessage = isNothing $ getErrorMessage resultError
-    strPrefix =
-      foldMapWithIndex
-        (\i e ->
-          case i of
-            0 | resultErrorWithoutMessage -> e
-            _                             -> ": " <> e
-        )
-        (map show errorsHistory <> [either identity show lastError])
-    strPrefix' =
-      if isNothing (getErrorMessage resultError)
-      then
-        let
-          resultErrorName = show $ mapErrorMessage (const "") resultError
-        in
-          StringCommon.replace
-            (StringPattern.Pattern $ resultErrorName <> ": ")
-            (StringPattern.Replacement "")
-            strPrefix
-      else strPrefix
-  in
-    mapErrorMessage (_ <> strPrefix') resultError
-
-
-mapErrorMessage :: (String -> String) -> Error -> Error
-mapErrorMessage fn e =
-  case e of
-    QueryError s -> QueryError $ fn s
-    BeginError s -> BeginError $ fn s
-    CommitError s -> CommitError $ fn s
-    RollbackError s -> RollbackError $ fn s
-    ConnectError s -> ConnectError $ fn s
-    InitError s -> InitError $ fn s
-    DisconnectError s -> DisconnectError $ fn s
-    ReconnectError s -> ReconnectError $ fn s
-    _ -> e
+  show = TermMessage.showTerm TermMessage.defaultDelim
 
 
 class
@@ -294,7 +223,8 @@ callRollbackTransaction originalError = do
       rollbackTransaction
   pure $ case rollbackResult of
     Left rollbackError ->
-      stackErrorMessages originalError [] (Right rollbackError)
+      TermMessage.stackMessage
+        TermMessage.defaultDelim originalError (Right rollbackError)
     Right _ -> originalError
 
 
@@ -366,8 +296,6 @@ derive newtype instance Bind (DbM st)
 derive newtype instance Monad (DbM st)
 derive newtype instance MonadAsk (Ref.Ref st) (DbM st)
 
--- instance MonadAsk st (DbM st) where
---   ask =
 
 -- XXX we need this instance, bcs we can use `SQLite.exec` inside
 -- `MonadQuery e m` (in its `execQuery_`) but the type of `exec` is
@@ -606,8 +534,6 @@ instance MonadConnection Error SQLiteDbM
             maybe (pure unit) throwError mbConnectError
 
 
-
--- FIXME from transactions and other DB operations too.
 withReconnecting
   :: forall @e @m @a
    . MonadConnection e m
@@ -619,7 +545,10 @@ withReconnecting action = do
   withExceptT (wrapInError ReconnectingError) action
   where
     wrapInError errorConstr e =
-       stackErrorMessages (errorConstr "") [] $ Left $ show e
+       TermMessage.stackMessage
+         TermMessage.defaultDelim
+         (errorConstr "")
+       $ Left $ show e
 
 ---------------- test of compilation --------------------------
 test_ :: ExceptT Error SQLiteDbM Unit
@@ -684,11 +613,18 @@ safeConnectSQLite (HowToConnectSQLite howTo) = do
       -- Initialization failed: close the handle!
       withExceptT
         -- ConnectError: ... InitError: ... DisconnectError
-        (stackErrorMessages resultError [initError] <<< Right)
+        (Right >>>
+          TermMessage.stackMessages
+          TermMessage.defaultDelim
+          resultError
+          [initError])
         (safeDisconnectSQLite db)  -- Not failed? Then the next:
       throwError
         -- ConnectError: ... InitError: ...
-        (stackErrorMessages resultError [] $ Right initError)
+        (TermMessage.stackMessage
+          TermMessage.defaultDelim
+          resultError
+        $ Right initError)
 
 
 -- |Reconnects and initializes SQLite db but also remembers it in
@@ -738,10 +674,10 @@ safeReconnectSQLite
   -> ExceptT Error Effect SQLite.DB
 safeReconnectSQLite howTo db = do
   withExceptT
-    (stackErrorMessages
-      (ReconnectError "Cannot reconnect SQLite")
-      []
-    <<< Right)
+    (Right >>>
+      TermMessage.stackMessage
+        TermMessage.defaultDelim
+        (ReconnectError "Cannot reconnect SQLite"))
     (safeDisconnectSQLite db)
   safeConnectSQLite howTo
 
