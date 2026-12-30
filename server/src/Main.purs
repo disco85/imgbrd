@@ -134,9 +134,10 @@ doRunCommand runOptions =
         Left e -> ok $ "Decoding error: " <> show e
         Right lp -> ok $ "Title: " <> show lp.title
 
--- FIXME what happens to errors???
+
 doInitCommand :: Cli.InitOptions -> Aff Unit
 doInitCommand initOptions =
+  -- Errors are caught and processed by `handleErrors`:
   handleErrors do
     (initDir :: AbsDir) <-
       liftEffect $ Cli.getInitDir $ initOptions.initDir
