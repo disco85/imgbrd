@@ -14,6 +14,7 @@ import Control.Monad.Except.Trans
   (runExceptT, except, withExceptT, mapExceptT, ExceptT)
 import Control.Monad.Error.Class (throwError, try, liftEither)
 import Control.Monad.Trans.Class (lift)
+import Control.Monad.Reader.Trans (ReaderT(..), ask, runReaderT)
 import Effect (Effect)
 import Effect.Aff (Aff, launchAff_, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
@@ -29,12 +30,14 @@ import Net as Net
 import Ip as Ip
 import Cli as Cli
 import Cfg as Cfg
+import Db as Db
 
 
 data Error
   = CfgPathError String
   | DbPathError String
   | WriteCfgError String
+  | CreateDbError String
   | AppEnvError String
   | ExceptionError String
 
@@ -42,6 +45,7 @@ instance Show Error where
   show (CfgPathError s) = "CfgPathError: " <> s
   show (DbPathError s) = "DbPathError: s" <> s
   show (WriteCfgError s) = "WriteCfgError: " <> s
+  show (CreateDbError s) = "CreateDbError: " <> s
   show (AppEnvError s) = "AppEnvError: " <> s
   show (ExceptionError s) = "ExceptionError: " <> s
 
@@ -152,3 +156,11 @@ doInitCommand initOptions =
     withExceptT
       (WriteCfgError <<< show)
       (Cfg.writeDefaultCfg cfgPath)
+
+    withExceptT
+      (CreateDbError <<< show) $ do
+        let howTo = Db.mkHowToConnectSQLite dbPath Nothing
+        dbRef <- liftEffect $ Db.newSQLiteDbM howTo
+        createResult <- liftEffect $ Db.runDbM dbRef $ runExceptT $
+          Db.create @Db.Error @Db.SQLiteDbM
+        liftEither $ lmap (CreateDbError <<< show) createResult

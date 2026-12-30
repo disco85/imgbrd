@@ -55,7 +55,7 @@ instance Common.Default Cfg where
     , webPort: Const.defaultWebPort
     }
 
-readCfg :: Common.CfgPath -> ExceptT Error Aff Cfg
+readCfg :: Common.AppResourcePath -> ExceptT Error Aff Cfg
 readCfg cfgFilePath = do
   readResult <- lift
     $ try
@@ -72,7 +72,7 @@ readCfg cfgFilePath = do
       pure cfg
 
 
-writeCfg :: Cfg -> Common.CfgPath -> ExceptT Error Aff Unit
+writeCfg :: Cfg -> Common.AppResourcePath -> ExceptT Error Aff Unit
 writeCfg cfg cfgFilePath = do
   writeResult <-
     lift
@@ -91,7 +91,7 @@ writeCfg cfg cfgFilePath = do
 
 -- |Writes the default config file but if such file already exists,
 -- |raises `WriteError`
-writeDefaultCfg :: Common.CfgPath -> ExceptT Error Aff Unit
+writeDefaultCfg :: Common.AppResourcePath -> ExceptT Error Aff Unit
 writeDefaultCfg cfgFilePath = do
   let sCfgFilePath = Common.showPath cfgFilePath
 

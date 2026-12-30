@@ -270,13 +270,14 @@ howToConnect (BrokenConnection args) = args.howTo
 newtype HowToConnectSQLite = HowToConnectSQLite
   {
     -- |Path to SQLite DB file
-    file     :: AbsFile
+    file     :: Common.AppResourcePath
     -- |Initial SQL statements
   , initStmt :: String
   }
 derive instance Newtype HowToConnectSQLite _
 
-mkHowToConnectSQLite :: AbsFile -> Maybe String -> HowToConnectSQLite
+mkHowToConnectSQLite
+  :: Common.AppResourcePath -> Maybe String -> HowToConnectSQLite
 mkHowToConnectSQLite file mbInitStmt =
   HowToConnectSQLite
   { file: file
