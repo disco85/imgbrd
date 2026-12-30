@@ -456,49 +456,58 @@ runDbM ref (DbM action) =
   runReaderT action ref
 
 
+class MarkingBroken m q where
+  withMarkingBroken :: forall a. Sql -> q -> ExceptT Error m a
+
+
 -- |Calls some SQL query `someQuery` passing it `SQLite.DB` low-level
 -- |connection, taking into account that it can be broken, disconnected -
 -- |it fails in this case. If `someQuery` fails, this function then
 -- |will mark the connection in the state as `BrokenConnection`
-withMarkingBroken
-  :: forall a
-   . Sql
-  -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
-  -> ExceptT Error SQLiteDbM a
-withMarkingBroken (Sql sql) someQuery = do
-  reconn <- lift getState
-  case reconn of
-    Disconnected _ ->
-      throwError DisconnectedError
-    BrokenConnection _ ->
-      throwError DisconnectedError
-    Connected reconnArgs -> do
-      queryResult <-
-        lift
-          $ Common.gatherErrors
-              @Exception.Error @SQLite.SQLiteError
-              (QueryError <<< show)
-              (QueryError <<< show)
-              $ someQuery reconnArgs.connection
-      case queryResult of
-        Right rows ->
-          pure rows
-        Left queryError
-          | sqlBetterToReconnect sql.flag ->
-            if reconnArgs.tries >= maxReconnectionTries then
-              throwError ReconnectionsEndError
-            else do
-              lift $ putState $ BrokenConnection
-                { howTo: reconnArgs.howTo
-                , connection: reconnArgs.connection
-                , reason: "Failed query: " <> show sql
-                , tries: reconnArgs.tries
-                }
-              throwError DisconnectedError
-          | otherwise -> throwError queryError
+instance
+  MarkingBroken
+     SQLiteDbM (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
+  where
+-- withMarkingBroken
+--   :: forall a
+--    . Sql
+--   -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
+--   -> ExceptT Error SQLiteDbM a
+    withMarkingBroken (Sql sql) someQuery = do  -- TODO how to call it with execQuery? Class!
+      reconn <- lift getState
+      case reconn of
+        Disconnected _ ->
+          throwError DisconnectedError
+        BrokenConnection _ ->
+          throwError DisconnectedError
+        Connected reconnArgs -> do
+          queryResult <-
+            lift
+              $ Common.gatherErrors
+                  @Exception.Error @SQLite.SQLiteError
+                  (QueryError <<< show)
+                  (QueryError <<< show)
+                  $ someQuery reconnArgs.connection
+          case queryResult of
+            Right rows ->
+              pure rows
+            Left queryError
+              | sqlBetterToReconnect sql.flag ->
+                if reconnArgs.tries >= maxReconnectionTries then
+                  throwError ReconnectionsEndError
+                else do
+                  lift $ putState $ BrokenConnection
+                    { howTo: reconnArgs.howTo
+                    , connection: reconnArgs.connection
+                    , reason: "Failed query: " <> show sql
+                    , tries: reconnArgs.tries
+                    }
+                  throwError DisconnectedError
+              | otherwise -> throwError queryError
 
 
-instance MonadQuery Error SQLiteDbM
+instance MarkingBroken (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
+                     (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a) => MonadQuery Error SQLiteDbM
   where
     execQuery_ sql@(Sql sqlArgs) =
       withMarkingBroken sql \connection ->
