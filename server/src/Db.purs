@@ -711,8 +711,8 @@ class MonadCreate e m where
 instance MonadCreate Error SQLiteDbM where
   create = do
     reconn <- lift getState
-    let (HowToConnectSQLite howTo) = howToConnect reconn
-        sDbFilePath = Common.showPath howTo.file
+    let howTo@(HowToConnectSQLite args) = howToConnect reconn
+        sDbFilePath = Common.showPath args.file
 
     dbExists <- liftEffect $ FSSync.exists sDbFilePath
     when dbExists $
@@ -721,7 +721,40 @@ instance MonadCreate Error SQLiteDbM where
           <> sDbFilePath
           <> " already exists in this directory"
 
-    pure unit  -- TODO
+    -- Open DB and execute initStmt:
+    connectResult <-
+      lift $ liftEffect $ runExceptT $ safeConnectSQLite howTo
+
+    db <- case connectResult of
+      Left e -> throwError $ TermMessage.stackMessage
+        TermMessage.defaultDelim
+        (CreateError "Cannot create SQLite database")
+        (Right e)
+      Right db -> pure db
+
+    -- Execute the schema:
+    schemaResult <-
+      lift $ Common.gatherErrors
+        @Exception.Error @SQLite.SQLiteError
+        (CreateError <<< show)
+        (CreateError <<< show)
+        $ SQLite.exec db schema
+
+    case schemaResult of
+      Right _ -> pure unit
+      Left createError -> do
+        -- Close the connection even if schema creation failed:
+        closeResult <-
+          lift $ liftEffect $ runExceptT $ safeDisconnectSQLite db
+
+        case closeResult of
+          Left closeError ->
+            throwError $ TermMessage.stackMessage
+              TermMessage.defaultDelim
+              createError
+              (Right closeError)
+          Right _ ->
+            throwError createError
 
 
 schema :: String
