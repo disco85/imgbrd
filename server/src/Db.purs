@@ -761,6 +761,13 @@ instance MonadCreate Error SQLiteDbM where
                   (Right closeError)
 
 
+-- TODO boards, threads hidden for some countries
+-- TODO boards can require media for thread/deny any media in thread;
+-- TODO trip-codes?
+-- TODO bump limit (after it, no more up of thread)
+-- TODO thread limit
+-- TODO NSFW for whole board
+-- TODO hidden (board is not listed, threads are invisible on main page)
 schema :: String
 schema = """
 CREATE TABLE boards (
