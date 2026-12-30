@@ -93,6 +93,7 @@ data Error
   | DisconnectedError
   | ReconnectionsEndError
   | ConnectError String
+  | ReconnectingError String
   | InitError String
   | DisconnectError String
   | ReconnectError String
@@ -108,6 +109,7 @@ getErrorMessage e =
     DisconnectedError -> Nothing
     ReconnectionsEndError -> Nothing
     (ConnectError s) -> from s
+    (ReconnectingError s) -> from s
     (InitError s) -> from s
     (DisconnectError s) -> from s
     (ReconnectError s) -> from s
@@ -137,6 +139,7 @@ instance Show Error where
   show DisconnectedError = "DisconnectedError"
   show ReconnectionsEndError = "ReconnectionsEndError"
   show (ConnectError s) = showErrorMessage "ConnectError" s
+  show (ReconnectingError s) = showErrorMessage "ReconnectingError" s
   show (InitError s) = showErrorMessage "InitError" s
   show (DisconnectError s) = showErrorMessage "DisconnectError" s
   show (ReconnectError s) = showErrorMessage "ReconnectError" s
@@ -603,9 +606,7 @@ instance MonadConnection Error SQLiteDbM
             maybe (pure unit) throwError mbConnectError
 
 
--- FIXME also applies when action is a withTransaction
--- FIXME computation. So QueryError might eventually be a
--- FIXME slightly misleading name if it represents failures
+
 -- FIXME from transactions and other DB operations too.
 withReconnecting
   :: forall @e @m @a
@@ -614,8 +615,8 @@ withReconnecting
   => ExceptT e m a
   -> ExceptT Error m a
 withReconnecting action = do
-  withExceptT (wrapInError ConnectError) ensureConnected
-  withExceptT (wrapInError QueryError) action
+  withExceptT (wrapInError ReconnectingError) ensureConnected
+  withExceptT (wrapInError ReconnectingError) action
   where
     wrapInError errorConstr e =
        stackErrorMessages (errorConstr "") [] $ Left $ show e
