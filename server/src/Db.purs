@@ -711,8 +711,9 @@ class MonadCreate e m where
 instance MonadCreate Error SQLiteDbM where
   create = do
     reconn <- lift getState
-    let howTo@(HowToConnectSQLite args) = howToConnect reconn
-        sDbFilePath = Common.showPath args.file
+    let
+      howTo@(HowToConnectSQLite args) = howToConnect reconn
+      sDbFilePath = Common.showPath args.file
 
     dbExists <- liftEffect $ FSSync.exists sDbFilePath
     when dbExists $
@@ -726,19 +727,22 @@ instance MonadCreate Error SQLiteDbM where
       lift $ liftEffect $ runExceptT $ safeConnectSQLite howTo
 
     db <- case connectResult of
-      Left e -> throwError $ TermMessage.stackMessage
-        TermMessage.defaultDelim
-        (CreateError "Cannot create SQLite database")
-        (Right e)
       Right db -> pure db
+      Left e ->
+        throwError
+        $ TermMessage.stackMessage
+            TermMessage.defaultDelim
+            (CreateError "Cannot create SQLite database")
+            (Right e)
 
     -- Execute the schema:
     schemaResult <-
-      lift $ Common.gatherErrors
-        @Exception.Error @SQLite.SQLiteError
-        (CreateError <<< show)
-        (CreateError <<< show)
-        $ SQLite.exec db schema
+      lift
+      $ Common.gatherErrors
+          @Exception.Error @SQLite.SQLiteError
+          (CreateError <<< show)
+          (CreateError <<< show)
+            $ SQLite.exec db schema
 
     case schemaResult of
       Right _ -> pure unit
@@ -748,13 +752,13 @@ instance MonadCreate Error SQLiteDbM where
           lift $ liftEffect $ runExceptT $ safeDisconnectSQLite db
 
         case closeResult of
+          Right _ -> throwError createError
           Left closeError ->
-            throwError $ TermMessage.stackMessage
-              TermMessage.defaultDelim
-              createError
-              (Right closeError)
-          Right _ ->
-            throwError createError
+            throwError
+              $ TermMessage.stackMessage
+                  TermMessage.defaultDelim
+                  createError
+                  (Right closeError)
 
 
 schema :: String
