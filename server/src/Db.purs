@@ -456,8 +456,8 @@ runDbM ref (DbM action) =
   runReaderT action ref
 
 
-class MarkingBroken m q where
-  withMarkingBroken :: forall a. Sql -> q -> ExceptT Error m a
+class MarkingBroken m q a | m q -> a where
+  withMarkingBroken :: Sql -> q -> ExceptT Error m a
 
 
 -- |Calls some SQL query `someQuery` passing it `SQLite.DB` low-level
@@ -466,14 +466,16 @@ class MarkingBroken m q where
 -- |will mark the connection in the state as `BrokenConnection`
 instance
   MarkingBroken
-     SQLiteDbM (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
+    SQLiteDbM
+    (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
+    a
   where
 -- withMarkingBroken
 --   :: forall a
 --    . Sql
 --   -> (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a)
 --   -> ExceptT Error SQLiteDbM a
-    withMarkingBroken (Sql sql) someQuery = do  -- TODO how to call it with execQuery? Class!
+    withMarkingBroken (Sql sql) someQuery = do
       reconn <- lift getState
       case reconn of
         Disconnected _ ->
@@ -506,14 +508,18 @@ instance
               | otherwise -> throwError queryError
 
 
-instance MarkingBroken (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
-                     (SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM a) => MonadQuery Error SQLiteDbM
+instance MonadQuery Error SQLiteDbM
   where
     execQuery_ sql@(Sql sqlArgs) =
+      -- withMarkingBroken @SQLiteDbM @(SQLite.DB -> ExceptT SQLite.SQLiteError SQLiteDbM Unit) @Unit sql
       withMarkingBroken sql \connection ->
-        SQLite.exec
-          connection
-          sqlArgs.stmt
+        SQLite.exec connection sqlArgs.stmt
+        :: ExceptT SQLite.SQLiteError SQLiteDbM Unit
+
+      -- withMarkingBroken sql \connection ->
+      --   SQLite.exec
+      --     connection
+      --     sqlArgs.stmt
 
     {- |Executes queries returning rows and optionally with parameters.
 
@@ -556,9 +562,17 @@ instance MarkingBroken (DbM (Reconnectable SQLite.DB HowToConnectSQLite))
     execQuery sql@(Sql sqlArgs) params =
       withMarkingBroken sql \connection ->
         SQLite.query @outputRow
-          connection
-          sqlArgs.stmt
-          params
+          connection sqlArgs.stmt params
+          :: ExceptT
+               SQLite.SQLiteError
+               SQLiteDbM
+               (Array (Record outputRow))
+
+      -- withMarkingBroken sql \connection ->
+      --   SQLite.query @outputRow
+      --     connection
+      --     sqlArgs.stmt
+      --     params
 
 
 defaultSQLiteOptions :: SQLite.Options
