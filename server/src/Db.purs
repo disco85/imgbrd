@@ -746,7 +746,7 @@ instance MonadCreate Error SQLiteDbM where
             $ SQLite.exec db schema
 
     case schemaResult of
-      Right _ -> pure unit
+      Right _ -> pure unit  -- FIXME connection must be closed!!! bracket?
       Left createError -> do
         -- Close the connection even if schema creation failed:
         closeResult <-

@@ -11,7 +11,7 @@ import Data.Tuple (Tuple(..))
 import Data.Tuple.Nested ((/\))
 import HTTPurple
 import Control.Monad.Except.Trans
-  (runExceptT, except, withExceptT, mapExceptT, ExceptT)
+  (runExceptT, except, withExceptT, mapExceptT, ExceptT(..))
 import Control.Monad.Error.Class (throwError, try, liftEither)
 import Control.Monad.Trans.Class (lift)
 import Control.Monad.Reader.Trans (ReaderT(..), ask, runReaderT)
@@ -162,10 +162,8 @@ doInitCommand initOptions =
       (CreateDbError <<< show @Db.Error) $ do -- in ExceptT
         let howTo = Db.mkHowToConnectSQLite dbPath Nothing
         dbRef <- liftEffect $ Db.newSQLiteDbM howTo
-        createResult <- liftEffect  -- to return Effect to ExceptT
-          $ Db.runDbM dbRef         -- Effect ..
-          $ runExceptT              -- m (Either ..), m ~ SQLiteDbM
+        ExceptT $
+          liftEffect                -- Effect Left/Right -> Aff Left/Right
+          $ Db.runDbM dbRef         -- Effect Left/Right
+          $ runExceptT              -- m (Either ..), m ~ SQLiteDbM/DbM
           $ Db.create @Db.Error @Db.SQLiteDbM  -- use instance for SQLiteDb!
-        liftEither createResult
-        -- liftEither $ lmap (CreateDbError <<< show) createResult
-        -- pure createResult
