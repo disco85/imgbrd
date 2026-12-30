@@ -138,7 +138,8 @@ doRunCommand runOptions =
 doInitCommand :: Cli.InitOptions -> Aff Unit
 doInitCommand initOptions =
   handleErrors do
-    (initDir :: AbsDir) <- liftEffect $ Cli.getInitDir $ initOptions.initDir
+    (initDir :: AbsDir) <-
+      liftEffect $ Cli.getInitDir $ initOptions.initDir
     cfgPath <-
       mapExceptT liftEffect
         $ withExceptT CfgPathError
@@ -158,9 +159,12 @@ doInitCommand initOptions =
       (Cfg.writeDefaultCfg cfgPath)
 
     withExceptT
-      (CreateDbError <<< show) $ do
+      (CreateDbError <<< show) $ do -- in ExceptT
         let howTo = Db.mkHowToConnectSQLite dbPath Nothing
         dbRef <- liftEffect $ Db.newSQLiteDbM howTo
-        createResult <- liftEffect $ Db.runDbM dbRef $ runExceptT $
-          Db.create @Db.Error @Db.SQLiteDbM
+        createResult <-      -- XXX it works as:
+          liftEffect         -- to return Effect to ExceptT
+          $ Db.runDbM dbRef  -- Effect ..
+          $ runExceptT       -- m (Either ..), m ~ SQLiteDbM
+          $ Db.create @Db.Error @Db.SQLiteDbM  -- use instance for SQLiteDb!
         liftEither $ lmap (CreateDbError <<< show) createResult
