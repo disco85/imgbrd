@@ -134,7 +134,7 @@ doRunCommand runOptions =
         Left e -> ok $ "Decoding error: " <> show e
         Right lp -> ok $ "Title: " <> show lp.title
 
-
+-- FIXME what happens to errors???
 doInitCommand :: Cli.InitOptions -> Aff Unit
 doInitCommand initOptions =
   handleErrors do
@@ -159,12 +159,13 @@ doInitCommand initOptions =
       (Cfg.writeDefaultCfg cfgPath)
 
     withExceptT
-      (CreateDbError <<< show) $ do -- in ExceptT
+      (CreateDbError <<< show @Db.Error) $ do -- in ExceptT
         let howTo = Db.mkHowToConnectSQLite dbPath Nothing
         dbRef <- liftEffect $ Db.newSQLiteDbM howTo
-        createResult <-      -- XXX it works as:
-          liftEffect         -- to return Effect to ExceptT
-          $ Db.runDbM dbRef  -- Effect ..
-          $ runExceptT       -- m (Either ..), m ~ SQLiteDbM
+        createResult <- liftEffect  -- to return Effect to ExceptT
+          $ Db.runDbM dbRef         -- Effect ..
+          $ runExceptT              -- m (Either ..), m ~ SQLiteDbM
           $ Db.create @Db.Error @Db.SQLiteDbM  -- use instance for SQLiteDb!
-        liftEither $ lmap (CreateDbError <<< show) createResult
+        liftEither createResult
+        -- liftEither $ lmap (CreateDbError <<< show) createResult
+        -- pure createResult
