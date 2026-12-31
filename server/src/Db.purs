@@ -807,6 +807,18 @@ CREATE TABLE attachments (
     FOREIGN KEY (post_id) REFERENCES posts(id)
 );
 
+CREATE TABLE board_hidden_countries (
+  board_id INTEGER NOT NULL REFERENCES boards(id),
+  country_code TEXT NOT NULL,
+  PRIMARY KEY (board_id, country_code)
+);
+
+CREATE TABLE thread_hidden_countries (
+  thread_id INTEGER NOT NULL REFERENCES threads(id),
+  country_code TEXT NOT NULL,
+  PRIMARY KEY (thread_id, country_code)
+);
+
 CREATE INDEX idx_threads_board_bump
 ON threads(board_id, bumped_at DESC);
 
