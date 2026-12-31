@@ -746,12 +746,12 @@ instance MonadCreate Error SQLiteDbM where
             $ SQLite.exec db schema
 
     case schemaResult of
-      Right _ -> pure unit  -- FIXME connection must be closed!!! bracket?
+      Right _ ->
+        mapExceptT liftEffect $ safeDisconnectSQLite db
       Left createError -> do
         -- Close the connection even if schema creation failed:
         closeResult <-
-          lift $ liftEffect $ runExceptT $ safeDisconnectSQLite db
-
+          liftEffect $ runExceptT $ safeDisconnectSQLite db
         case closeResult of
           Right _ -> throwError createError
           Left closeError ->
