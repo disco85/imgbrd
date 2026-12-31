@@ -762,19 +762,49 @@ instance MonadCreate Error SQLiteDbM where
                   (Right closeError)
 
 
--- TODO boards, threads hidden for some countries
 -- TODO boards can require media for thread/deny any media in thread;
 -- TODO trip-codes?
--- TODO bump limit (after it, no more up of thread)
--- TODO thread limit
--- TODO NSFW for whole board
--- TODO hidden (board is not listed, threads are invisible on main page)
+{-
+`bump_limit`: the bump limit normally counts replies, not total
+posts (OP + replies). If it is 300, reply 301 and subsequent replies
+are accepted, but do not move the thread to the top.
+Imagine a thread has reached its bump limit, and then a moderator
+deletes some replies. Should it become bumpable again?
+- If yes, derive the count from currently existing replies.
+- If no, keep a separate bump_count that doesn't decrease when replies
+are deleted.
+Once a thread reaches its bump limit, it stays permanently capped.
+That's MORE PREDICTABLE.
+
+`thread_limit`: if it is 150, when a new thread is created and the
+board already has 150, the server must remove an old thread from
+the active catalog, usually the oldest / least recently bumped one.
+The exact eviction policy is a separate decision:
+- Delete the old thread and its posts.
+- Archive it, if you support archives.
+- Move it out of the active catalog.
+The traditional imageboard interpretation is often that old threads
+are pruned (deleted or archived or hidden).
+The exact eviction policy is a separate decision:
+- Delete the old thread and its posts.
+- Archive it, if you support archives.
+- Move it out of the active catalog.
+The traditional imageboard interpretation is often that old threads
+
+-}
 schema :: String
 schema = """
 CREATE TABLE boards (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
-    title TEXT NOT NULL
+    title TEXT NOT NULL,
+    nsfw INTEGER NOT NULL DEFAULT 0,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    bump_limit   INTEGER,
+    thread_limit INTEGER,
+
+    CHECK (bump_limit IS NULL OR bump_limit >= 0),
+    CHECK (thread_limit IS NULL OR thread_limit > 0)
 );
 
 CREATE TABLE threads (
@@ -783,6 +813,7 @@ CREATE TABLE threads (
     created_at INTEGER NOT NULL,
     bumped_at INTEGER NOT NULL,
     locked INTEGER NOT NULL DEFAULT 0,
+    nsfw INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (board_id) REFERENCES boards(id)
 );
 
