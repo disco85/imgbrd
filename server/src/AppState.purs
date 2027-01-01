@@ -11,19 +11,17 @@ import Control.Monad.Except
   (ExceptT, throwError, lift, withExceptT, mapExceptT, except)
 import Control.Monad.Error.Class (liftEither)
 import Control.Monad.Reader.Trans
-  (class MonadAsk, ReaderT(..), ask, runReaderT)
+  (class MonadAsk, ReaderT, ask)
 import Effect.Class (class MonadEffect, liftEffect)
 -- import Control.Monad.Reader.Class (class MonadAsk)
 import Effect (Effect)
 import Effect.Aff (Aff)
-import Effect.Class (liftEffect)
-import Pathy (AbsDir, parseAbsDir)
-import Pathy.Parser as PathyParser
-import Data.Either (Either(..))
-import Data.Bifunctor (bimap)
-import Data.Maybe (maybe)
+import Pathy (AbsDir)
+-- import Data.Either (Either(..))
+-- import Data.Bifunctor (bimap)
+-- import Data.Maybe (maybe)
 import Data.Newtype (class Newtype)
-import Node.Process as Process
+-- import Node.Process as Process
 import AntiDdos as AntiDdos
 import Cfg as Cfg
 import Db as Db
@@ -95,4 +93,4 @@ instance MonadAsk Env AppM => AntiDdos.MonadAntiDdos AppM where
     Env env <- ask
     liftEffect $
       AntiDdos.runAntiDdosM env.antiDdos $
-        AntiDdos.isAllowed clientId taskId
+        AntiDdos.isAllowedImpl clientId taskId

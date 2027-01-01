@@ -24,10 +24,10 @@ spec = do
         Left e -> fail $ "newAntiDdos failed: " <> show e
         Right allClients -> do
           decision <-
-            isAllowedImpl
-              allClients
-              clientId1
-              LinkPreviewTaskId
+            runAntiDdosM allClients
+              $ isAllowedImpl
+                  clientId1
+                  LinkPreviewTaskId
           decision `shouldEqual` Allowed
 
     it "should prove that 2 + 2 equals 4" do
