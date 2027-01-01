@@ -33,9 +33,12 @@ adding appropriate synchronization.
 
 module AntiDdos
   ( newAntiDdos
-  , newRefAntiDdos
+  -- , newRefAntiDdos
+  , AntiDdosM
+  , runAntiDdosM
+  , class MonadAntiDdos
   , isAllowed
-  , isAllowedEff
+  , isAllowedImpl
   , AntiDdosBackend(..)
   , AllClientWindows
   , TaskId(..)
@@ -578,10 +581,10 @@ newAntiDdos (Options options) = runExceptT do
   pure { windows: allClients, options: Options options }
 
 
-newRefAntiDdos :: Options -> Effect (Either Error AntiDdosBackend)
-newRefAntiDdos options = do
-  res <- newAntiDdos options
-  pure $ map RefBackend res
+-- newRefAntiDdos :: Options -> Effect (Either Error AntiDdosBackend)
+-- newRefAntiDdos options = do
+--   res <- newAntiDdos options
+--   pure $ map RefBackend res
 
 
 -- |Runs the concrete implementation of `MonadStorage` interface: for a type `AntiDdosM`
@@ -596,14 +599,14 @@ runAntiDdosM env (AntiDdosM computation) =
 
 -- |Checks if a client may execute some task now. The time moment `now` is needed
 -- |to decide where we are inside windows, also - to calculate Retry-After
-isAllowed
+isAllowedImpl
   :: forall m
    . MonadStorage m
   => Common.MonadClock m
   => Common.ClientId
   -> TaskId
   -> m Decision
-isAllowed clientId taskId = atomically do
+isAllowedImpl clientId taskId = atomically do
   now <- Common.getCurrentTime
   options@(Options optionsRecord) <- readOptions
   if optionsRecord.noRestrictions then pure Allowed
@@ -671,14 +674,18 @@ isAllowed clientId taskId = atomically do
                     pure Allowed
 
 
-isAllowedEff
-  :: AntiDdosBackend
-  -> Common.ClientId
-  -> TaskId
-  -> Effect Decision
-isAllowedEff backend clientId taskId =
-  case backend of
-    RefBackend env -> runAntiDdosM env $ isAllowed clientId taskId
+class Monad m <= MonadAntiDdos m where
+  isAllowed :: Common.ClientId -> TaskId -> m Decision
+
+
+-- isAllowedEff
+--   :: AntiDdosBackend
+--   -> Common.ClientId
+--   -> TaskId
+--   -> Effect Decision
+-- isAllowedEff backend clientId taskId =
+--   case backend of
+--     RefBackend env -> runAntiDdosM env $ isAllowed clientId taskId
 
     -- SqliteBacked connection ->
     --   runReaderT

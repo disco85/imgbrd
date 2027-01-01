@@ -10,6 +10,7 @@ import Prelude
 import Control.Monad.Except
   (ExceptT, throwError, lift, withExceptT, mapExceptT, except)
 import Control.Monad.Error.Class (liftEither)
+import Control.Monad.Reader.Trans (ReaderT(..), ask, runReaderT)
 import Effect (Effect)
 import Effect.Aff (Aff)
 import Effect.Class (liftEffect)
@@ -40,7 +41,7 @@ instance Show Error where
 newtype Env = Env
   {
     cfg        :: Cfg.Cfg
-  , antiDdos   :: AntiDdos.AntiDdosBackend
+  , antiDdos   :: AntiDdos.AllClientWindows
   , initialCwd :: AbsDir
   }
 
@@ -53,7 +54,7 @@ class EnvConstructor a1 m where
 instance EnvConstructor Cfg.Cfg Effect where
   newEnv (Cfg.Cfg cfg) = do
     eitherRefAllClients <-
-      lift $ AntiDdos.newRefAntiDdos cfg.antiDdos
+      lift $ AntiDdos.newAntiDdos cfg.antiDdos
 
     refAllClients <-
       withExceptT
@@ -61,6 +62,7 @@ instance EnvConstructor Cfg.Cfg Effect where
       $ liftEither eitherRefAllClients
 
     initialCwd <- lift Common.getCwd
+
     pure $ Env { cfg: Cfg.Cfg cfg
                , antiDdos: refAllClients
                , initialCwd: initialCwd
@@ -74,3 +76,19 @@ instance EnvConstructor Common.AppResourcePath Aff where
     -- XXX `mapExceptT` transforms `Error` and `m` and
     -- XXX the result `a` inside `Except Error m a`:
     mapExceptT liftEffect $ newEnv cfg
+
+
+newtype AppM a = AppM (ReaderT Env (ExceptT Error Aff) a)
+
+derive newtype instance Functor AppM
+derive newtype instance Apply AppM
+derive newtype instance Applicative AppM
+derive newtype instance Bind AppM
+derive newtype instance Monad AppM
+
+instance Db.MonadAntiDdos AppM where
+  isAllowedEff clientId taskId = do
+    Env env <- ask
+    liftEffect $
+      runAntiDdosM env.antiDdos $
+        AntiDdos.isAllowed clientId taskId
