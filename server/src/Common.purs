@@ -10,12 +10,13 @@ import Effect.Class (liftEffect)
 import Effect.Aff (Aff)
 import Effect.Aff as Aff
 import Foreign as Foreign
+import Control.Alt ((<|>))
 import Control.Monad.Error.Class
   (throwError, try, class MonadError, liftEither)
 import Control.Monad.Except
   (ExceptT(..), runExceptT, except)
 import Data.Bifunctor (lmap, bimap)
-import Data.Either (Either(..))
+import Data.Either (Either(..), either)
 import Data.DateTime.Instant (unInstant)
 import Data.Int (ceil, toNumber)
 import Data.Maybe (Maybe(..), maybe)
@@ -157,10 +158,35 @@ instance readForeignJsonAbsFile ::
         $ "Cannot parse string as AbsFile: " <> s
       Just p -> pure $ SomeJson p
 
-instance writeForeignJsonAnsFile ::
+instance writeForeignJsonAbsFile ::
   JSON.WriteForeign (SomeJson AbsFile) where
   writeImpl (SomeJson p) =
     Foreign.unsafeToForeign $ showPath p
+
+instance readForeignJsonAnyFile ::
+  JSON.ReadForeign (SomeJson AnyFile) where
+  readImpl value = do
+    s <- JSON.readImpl value
+    let mb =
+          (Left <$> PathyParser.parseAbsFile
+                      PathyParser.posixParser
+                      s)
+          <|>
+          (Right <$> PathyParser.parseRelFile
+                       PathyParser.posixParser
+                       s)
+    case mb of
+      Nothing ->
+        Foreign.fail
+        $ Foreign.ForeignError
+        $ "Cannot parse string as AnyFile: " <> s
+      Just p -> pure $ SomeJson p
+
+
+instance writeForeignJsonAnyFile ::
+  JSON.WriteForeign (SomeJson AnyFile) where
+  writeImpl (SomeJson p) =
+    Foreign.unsafeToForeign $ either showPath showPath p
 
 
 pathPrinter :: PathyPrinter.Printer

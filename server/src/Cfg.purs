@@ -1,5 +1,6 @@
 module Cfg
   ( Cfg(..)
+  , CfgRecord(..)
   , readCfg
   , writeCfg
   , writeDefaultCfg
@@ -11,10 +12,11 @@ import Prelude
 import Control.Monad.Except (ExceptT, throwError, lift, runExceptT)
 import Simple.JSON as JSON
 import AntiDdos as AntiDdos
--- import Data.Maybe (Maybe(..))
+import Data.Maybe (Maybe(..))
 import Data.Newtype (class Newtype)
 import Data.Either (Either(..))
 import Pathy (Abs, File, SandboxedPath)
+import Effect (Effect)
 import Effect.Aff (Aff, try)
 -- import Effect.Class (liftEffect)
 import Effect.Exception (message)
@@ -32,22 +34,29 @@ data Error
   = ReadError String
   | WriteError String
   | DecodeError String
+  | ValidateError String
 
 instance Show Error where
   show (ReadError s) = "ReadError: " <> s
   show (WriteError s) = "WriteError: " <> s
   show (DecodeError s) = "DecodeError: " <> s
+  show (ValidateError s) = "ValidateError: " <> s
 
 
-newtype Cfg = Cfg
+type CfgRecord db =
   {
     antiDdos :: AntiDdos.Options
   , webPort  :: Net.Port
-  , db       :: Db.DbOptions
+  , db       :: db
   }
 
+
+newtype RawCfg = RawCfg (CfgRecord (Maybe Db.RawDbOptions))
+newtype Cfg = Cfg (CfgRecord Db.DbOptions)
+
+
 derive newtype instance Show Cfg
-derive newtype instance JSON.ReadForeign Cfg
+derive newtype instance JSON.ReadForeign RawCfg
 derive newtype instance JSON.WriteForeign Cfg
 derive instance Newtype Cfg _
 
@@ -58,8 +67,20 @@ instance Common.Default Cfg where
     , db: Common.def
     }
 
+validateCfg :: RawCfg -> ExceptT Error Aff Cfg
+validateCfg (RawCfg rawCfg) = do
+  -- FIXME 1. rawCfg.db can be Nothing
+  db <- Db.validateDbOptions rawCfg.db
+  pure Cfg { antiDdos: rawCfg.antiDdos
+           , webPort: rawCfg.webPort
+           , db: db }
+
+
 readCfg :: Common.AppResourcePath -> ExceptT Error Aff Cfg
-readCfg cfgFilePath = do
+readCfg = readCfg' >=> validateCfg
+
+readCfg' :: Common.AppResourcePath -> ExceptT Error Aff RawCfg
+readCfg' cfgFilePath = do
   readResult <- lift
     $ try
     $ FSAff.readTextFile UTF8
@@ -92,6 +113,7 @@ writeCfg cfg cfgFilePath = do
     Right _ -> pure unit
 
 
+-- TODO better to write RawCfg ?
 -- |Writes the default config file but if such file already exists,
 -- |raises `WriteError`
 writeDefaultCfg :: Common.AppResourcePath -> ExceptT Error Aff Unit

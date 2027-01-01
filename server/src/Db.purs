@@ -5,6 +5,7 @@ import Prelude
 import Node.SQLite as SQLite
 import Node.SQLite.Decoding (class Decode)
 import Node.SQLite.Encoding (class Encode)
+import Control.Alt ((<|>))
 import Control.Monad.Except
   (ExceptT(..), throwError, lift, runExceptT, withExceptT, mapExceptT, except)
 import Control.Monad.Error.Class
@@ -41,7 +42,7 @@ import Foreign as Foreign
 import Foreign.Index as ForeignIndex
 import Type.Proxy (Proxy(..))
 import Simple.JSON as JSON
-import Pathy (AbsFile, SandboxedPath, (</>), rootDir, dir)
+import Pathy (AbsFile, AnyFile, SandboxedPath, (</>), rootDir, dir)
 import Pathy.Sandboxed (sandboxAny)
 import Effect.Ref as Ref
 import TermMessage as TermMessage
@@ -110,6 +111,7 @@ data Error
   | ReconnectError String
   -- |Database from schema creation error
   | CreateError String
+  | OptionsError String
 
 
 instance TermMessage.Unmake Error where
@@ -137,6 +139,8 @@ instance TermMessage.Unmake Error where
     "ReconnectError" /\ ReconnectError /\ Just s
   unmake (CreateError s) =
     "CreateError" /\ CreateError /\ Just s
+  unmake (OptionsError s) =
+    "OptionsError" /\ OptionsError /\ Just s
 
 
 instance Show Error where
@@ -796,25 +800,24 @@ data DbBackend' sqliteArgs {- pgArgs -}
   -- | PgBackend pgArgs
 
 
+type SQLiteFileOptions = { file :: Common.SomeJson AnyFile }
+type SQLiteStmtOptions = { initStmt :: String }
+type SQLiteFullOptions = { file :: Common.SomeJson AnyFile, initStmt :: String }
+
+data SQLiteOptions
+  = SQLiteFileOptions SQLiteFileOptions
+  | SQLiteStmtOptions SQLiteStmtOptions
+  | SQLiteFullOptions SQLiteFullOptions
+
+
+type RawDbOptions = DbBackend' SQLiteOptions
 type DbOptions = DbBackend' HowToConnectSQLite
 type DbBackend = DbBackend' (Ref.Ref SQLiteReconnectable)
 
-instance Show (DbBackend' HowToConnectSQLite) where
-  show (SQLiteBackend howTo) =
-    "SQLiteBackend { " <> show howTo <> " }"
+instance Show a => Show (DbBackend' a) where
+  show (SQLiteBackend a) =
+    "SQLiteBackend { " <> show a <> " }"
 
--- instance JSON.ReadForeign (SandboxedPath AbsFile) where
---   readImpl f = do
---     s <- Foreign.readString f
---     case s of
---       "LinkPreviewTaskId" -> pure LinkPreviewTaskId
---       _ -> Foreign.fail
---            $ Foreign.TypeMismatch "TaskId"
---            $ "Unknown TaskId: " <> s
-
--- instance JSON.WriteForeign (SandboxedPath AbsFile) where
---   writeImpl sp =
---     Foreign.unsafeToForeign $ Common.showPath sp
 
 instance JSON.WriteForeign DbOptions where
   writeImpl (SQLiteBackend (HowToConnectSQLite howTo)) =
@@ -825,29 +828,47 @@ instance JSON.WriteForeign DbOptions where
          }
       }
 
-type JsonHowToConnectSQLite =
-  { file :: Common.SomeJson AbsFile
-  , initStmt :: String
-  }
+-- type JsonHowToConnectSQLite =
+--   { file :: Common.SomeJson AbsFile
+--   , initStmt :: String
+--   }
 
-instance JSON.ReadForeign DbOptions where
+instance JSON.ReadForeign RawDbOptions where
   readImpl f = do
-    o <- JSON.readImpl f
-    if ForeignIndex.hasProperty @String @Identity "sqlite" o then do
-      rawHowTo <-
-        ForeignIndex.readProp "sqlite" o
-      howTo <- JSON.readImpl @JsonHowToConnectSQLite rawHowTo
-      let howTo' = HowToConnectSQLite
-                     { file: sandboxAny (unwrap howTo.file)
-                     , initStmt: howTo.initStmt }
-      pure $ SQLiteBackend howTo'
-    -- else if Foreign.isProp "pg" o then
-    --   PostgresBackend <$> Foreign.readProp "pg" o
+    obj <- JSON.readImpl f
+    if ForeignIndex.hasProperty @String @Identity "sqlite" obj then do
+      opts <-
+        ForeignIndex.readProp "sqlite" obj
+      let
+        read1 =
+           SQLiteBackend <<< SQLiteFullOptions <$>
+             JSON.readImpl @SQLiteFullOptions opts
+        read2 =
+           SQLiteBackend <<< SQLiteFileOptions <$>
+             JSON.readImpl @SQLiteFileOptions opts
+        read3 =
+           SQLiteBackend <<< SQLiteStmtOptions <$>
+             JSON.readImpl @SQLiteStmtOptions opts
+      read1 <|> read2 <|> read3
+    -- else if ... then
+    --   ...
     else
       Foreign.fail
       $ Foreign.ForeignError
           "Expected either 'sqlite'" -- or 'pg' property"
 
+
+-- TODO
+validateSQLiteOptions
+  :: SQLiteOptions -> ExceptT Error Effect HowToConnectSQLite
+validateSQLiteOptions sqliteOptions =
+  pure Common.def
+
+
+validateDbOptions
+  :: RawDbOptions -> ExceptT Error Effect DbOptions
+validateDbOptions (SQLiteBackend sqliteOptions) =
+  SQLiteBackend <$> validateSQLiteOptions sqliteOptions
 
 
 {-
