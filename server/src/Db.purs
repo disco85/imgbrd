@@ -762,8 +762,6 @@ instance MonadCreate Error SQLiteDbM where
                   (Right closeError)
 
 
--- TODO boards can require media for thread/deny any media in thread;
--- TODO trip-codes?
 {-
 `bump_limit`: the bump limit normally counts replies, not total
 posts (OP + replies). If it is 300, reply 301 and subsequent replies
@@ -791,68 +789,157 @@ The exact eviction policy is a separate decision:
 - Move it out of the active catalog.
 The traditional imageboard interpretation is often that old threads
 
+archived: Typically, archived threads:
+- Remain readable.
+- Remain accessible through direct URLs.
+- Cannot receive new replies.
+- Don't appear in the normal active thread listing.
+- May appear in a separate archive listing or search.
+Also archived media can remains accessible (or to be removed totally).
 -}
+
 schema :: String
 schema = """
 CREATE TABLE boards (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
     title TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
     nsfw INTEGER NOT NULL DEFAULT 0,
     hidden INTEGER NOT NULL DEFAULT 0,
-    bump_limit   INTEGER,
+    bump_limit INTEGER,
     thread_limit INTEGER,
+    media_policy TEXT NOT NULL DEFAULT 'allowed',
 
     CHECK (bump_limit IS NULL OR bump_limit >= 0),
-    CHECK (thread_limit IS NULL OR thread_limit > 0)
+    CHECK (thread_limit IS NULL OR thread_limit > 0),
+    CHECK (media_policy IN ('allowed', 'denied', 'required')),
+    CHECK (nsfw IN (0, 1)),
+    CHECK (hidden IN (0, 1))
 );
 
 CREATE TABLE threads (
     id INTEGER PRIMARY KEY,
     board_id INTEGER NOT NULL,
+    subject TEXT NOT NULL,
+    created_by INTEGER REFERENCES users(id)
+      ON DELETE SET NULL,
     created_at INTEGER NOT NULL,
     bumped_at INTEGER NOT NULL,
+    archived_at INTEGER,
     locked INTEGER NOT NULL DEFAULT 0,
     nsfw INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    bump_count INTEGER NOT NULL DEFAULT 0,
+
     FOREIGN KEY (board_id) REFERENCES boards(id)
+      ON DELETE CASCADE,
+    CHECK (status IN ('active', 'archived')),
+    CHECK (nsfw IN (0, 1)),
+    CHECK (bump_count >= 0),
+    CHECK (locked IN (0, 1)),
+    CHECK (
+      (status = 'active' AND archived_at IS NULL)
+    OR
+      (status = 'archived' AND archived_at IS NOT NULL))
 );
 
 CREATE TABLE posts (
     id INTEGER PRIMARY KEY,
     thread_id INTEGER NOT NULL,
-    author_id INTEGER,
+    reply_to_post_id INTEGER,
+    created_by INTEGER REFERENCES users(id)
+      ON DELETE SET NULL,
     created_at INTEGER NOT NULL,
+    subject TEXT,
     content TEXT NOT NULL,
     is_op INTEGER NOT NULL DEFAULT 0,
+    password_hash TEXT,
+    replies_to_email TEXT,
+    tripcode_author TEXT,
+    tripcode_secret TEXT,
+
     FOREIGN KEY (thread_id) REFERENCES threads(id)
+      ON DELETE CASCADE,
+    FOREIGN KEY (reply_to_post_id) REFERENCES posts(id)
+      ON DELETE SET NULL
+);
+
+CREATE TABLE users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    global_role TEXT NOT NULL DEFAULT 'user',
+
+    CHECK (global_role IN ('user', 'moderator', 'admin'))
+);
+
+CREATE TABLE board_memberships (
+    board_id INTEGER NOT NULL REFERENCES boards(id)
+      ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id)
+      ON DELETE CASCADE,
+    role TEXT NOT NULL,
+
+    PRIMARY KEY (board_id, user_id),
+    CHECK (role IN ('owner', 'moderator'))
 );
 
 CREATE TABLE attachments (
     id INTEGER PRIMARY KEY,
     post_id INTEGER NOT NULL,
-    filename TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    orig_file_name TEXT NOT NULL,
     mime_type TEXT NOT NULL,
     file_size INTEGER NOT NULL,
+    nsfw INTEGER NOT NULL DEFAULT 0,
     width INTEGER,
     height INTEGER,
+
     FOREIGN KEY (post_id) REFERENCES posts(id)
+      ON DELETE CASCADE,
+    CHECK (nsfw IN (0, 1)),
+    CHECK (file_size >= 0),
+    CHECK (width IS NULL OR width > 0),
+    CHECK (height IS NULL OR height > 0)
 );
 
 CREATE TABLE board_hidden_countries (
-  board_id INTEGER NOT NULL REFERENCES boards(id),
+  board_id INTEGER NOT NULL REFERENCES boards(id)
+    ON DELETE CASCADE,
   country_code TEXT NOT NULL,
-  PRIMARY KEY (board_id, country_code)
+
+  PRIMARY KEY (board_id, country_code),
+  CHECK (
+    length(country_code) = 2
+    AND country_code = upper(country_code))
 );
 
 CREATE TABLE thread_hidden_countries (
-  thread_id INTEGER NOT NULL REFERENCES threads(id),
+  thread_id INTEGER NOT NULL REFERENCES threads(id)
+    ON DELETE CASCADE,
   country_code TEXT NOT NULL,
-  PRIMARY KEY (thread_id, country_code)
+
+  PRIMARY KEY (thread_id, country_code),
+  CHECK (
+    length(country_code) = 2
+    AND country_code = upper(country_code))
 );
 
-CREATE INDEX idx_threads_board_bump
-ON threads(board_id, bumped_at DESC);
-
 CREATE INDEX idx_posts_thread
-ON posts(thread_id, id);
+  ON posts(thread_id, id);
+
+CREATE INDEX idx_threads_board_status_bump
+  ON threads(board_id, status, bumped_at DESC);
+
+CREATE INDEX idx_board_memberships_user
+  ON board_memberships(user_id);
+
+CREATE INDEX idx_attachments_post
+  ON attachments(post_id);
+
+CREATE UNIQUE INDEX idx_posts_one_op_per_thread
+  ON posts(thread_id) WHERE is_op = 1;
 """
