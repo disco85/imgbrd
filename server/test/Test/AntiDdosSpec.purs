@@ -19,13 +19,13 @@ spec = do
       let
         options = defaultOptionsWith _ { maxClients=2, maxTasks=2 }
         clientId1 = clearnetClientId $ Ip.fromByte4 $ Ip.Byte4 192 168 1 1
-      eitherRefAllClients <- newRefAntiDdos options
-      case eitherRefAllClients of
+      eitherAllClients <- newAntiDdos options
+      case eitherAllClients of
         Left e -> fail $ "newAntiDdos failed: " <> show e
-        Right refAllClients -> do
+        Right allClients -> do
           decision <-
-            isAllowedEff
-              refAllClients
+            isAllowedImpl
+              allClients
               clientId1
               LinkPreviewTaskId
           decision `shouldEqual` Allowed

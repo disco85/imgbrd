@@ -10,7 +10,10 @@ import Prelude
 import Control.Monad.Except
   (ExceptT, throwError, lift, withExceptT, mapExceptT, except)
 import Control.Monad.Error.Class (liftEither)
-import Control.Monad.Reader.Trans (ReaderT(..), ask, runReaderT)
+import Control.Monad.Reader.Trans
+  (class MonadAsk, ReaderT(..), ask, runReaderT)
+import Effect.Class (class MonadEffect, liftEffect)
+-- import Control.Monad.Reader.Class (class MonadAsk)
 import Effect (Effect)
 import Effect.Aff (Aff)
 import Effect.Class (liftEffect)
@@ -85,10 +88,11 @@ derive newtype instance Apply AppM
 derive newtype instance Applicative AppM
 derive newtype instance Bind AppM
 derive newtype instance Monad AppM
+derive newtype instance MonadEffect AppM
 
-instance Db.MonadAntiDdos AppM where
-  isAllowedEff clientId taskId = do
+instance MonadAsk Env AppM => AntiDdos.MonadAntiDdos AppM where
+  isAllowed clientId taskId = do
     Env env <- ask
     liftEffect $
-      runAntiDdosM env.antiDdos $
+      AntiDdos.runAntiDdosM env.antiDdos $
         AntiDdos.isAllowed clientId taskId
