@@ -22,6 +22,6 @@ cfgFileName :: Pathy.RelFile
 cfgFileName = Pathy.file (Proxy :: Proxy "puretisan.json")
 
 
--- |Expected name of the DB file
-dbFileName :: Pathy.RelFile
-dbFileName = Pathy.file (Proxy :: Proxy "puretisan.sqlite3")
+-- |Expected name of the SQLite3 DB file
+sqliteFilename :: Pathy.RelFile
+sqliteFilename = Pathy.file (Proxy :: Proxy "puretisan.sqlite3")

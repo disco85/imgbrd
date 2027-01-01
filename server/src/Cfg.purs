@@ -9,7 +9,9 @@ module Cfg
 
 import Prelude
 
-import Control.Monad.Except (ExceptT, throwError, lift, runExceptT)
+import Control.Monad.Except
+  ( ExceptT, throwError, lift, runExceptT, withExceptT
+  , mapExceptT)
 import Simple.JSON as JSON
 import AntiDdos as AntiDdos
 import Data.Maybe (Maybe(..))
@@ -69,11 +71,23 @@ instance Common.Default Cfg where
 
 validateCfg :: RawCfg -> ExceptT Error Aff Cfg
 validateCfg (RawCfg rawCfg) = do
-  -- FIXME 1. rawCfg.db can be Nothing
-  db <- Db.validateDbOptions rawCfg.db
-  pure Cfg { antiDdos: rawCfg.antiDdos
-           , webPort: rawCfg.webPort
-           , db: db }
+  case rawCfg.db of
+    Just db -> do
+      dbOptions <-
+        mapExceptT liftEffect
+          $ withExceptT (ValidateError <<< show)
+          $ Db.validateDbOptions db
+      pure $ Cfg { antiDdos: rawCfg.antiDdos
+                 , webPort: rawCfg.webPort
+                 , db: dbOptions }
+    Nothing -> do
+     -- FIXME the idea with dbFileName is not DB-agnostic!!
+      dbPath <-
+        mapExceptT liftEffect
+          $ withExceptT ValidateError
+          $ Common.recognizePath Const.sqliteFilename Nothing
+      let howTo = Db.mkHowToConnectSQLite dbPath Nothing
+      pure Common.def -- TODO
 
 
 readCfg :: Common.AppResourcePath -> ExceptT Error Aff Cfg

@@ -148,12 +148,13 @@ doInitCommand initOptions =
             Const.cfgFileName
             (Just $ Left $ initDir </> Const.cfgFileName)
 
+    -- TODO not DB-agnostic!
     dbPath <-
       mapExceptT liftEffect
         $ withExceptT DbPathError
         $ Common.recognizePath
-            Const.dbFileName
-            (Just $ Left $ initDir </> Const.dbFileName)
+            Const.sqliteFilename
+            (Just $ Left $ initDir </> Const.sqliteFilename)
 
     withExceptT
       (WriteCfgError <<< show)
