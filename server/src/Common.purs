@@ -20,6 +20,7 @@ import Data.DateTime.Instant (unInstant)
 import Data.Int (ceil, toNumber)
 import Data.Maybe (Maybe(..), maybe)
 import Data.Map as Map
+import Data.Newtype (class Newtype)
 import Data.Tuple (Tuple(..))
 import Data.Tuple.Nested ((/\), type (/\))
 import Data.Time.Duration (Seconds(..), Milliseconds(..))
@@ -126,18 +127,40 @@ instance Conv.Conv (Map.Map k v) (JsonMap k v) where
     $ Map.toUnfoldable m
 
 
-newtype JsonMilliseconds = JsonMilliseconds Milliseconds -- TODO it!!
+-- |Wrapper to avoid "orphan instance errors" when I try to
+-- |write an instanc of non-my type. So, I wrap it and it
+-- |becomes "my"
+newtype SomeJson a = SomeJson a
+derive instance Newtype (SomeJson a) _
 
 instance readForeignJsonMilliseconds ::
-  JSON.ReadForeign JsonMilliseconds where
+  JSON.ReadForeign (SomeJson Milliseconds) where
   readImpl value = do
     n <- JSON.readImpl value
-    pure $ JsonMilliseconds $ Milliseconds n
+    pure $ SomeJson $ Milliseconds n
 
 instance writeForeignJsonMilliseconds ::
-  JSON.WriteForeign JsonMilliseconds where
-  writeImpl (JsonMilliseconds (Milliseconds n)) =
+  JSON.WriteForeign (SomeJson Milliseconds) where
+  writeImpl (SomeJson (Milliseconds n)) =
     Foreign.unsafeToForeign n
+
+instance readForeignJsonAbsFile ::
+  JSON.ReadForeign (SomeJson AbsFile) where
+  readImpl value = do
+    s <- JSON.readImpl value
+    let mb =
+          PathyParser.parseAbsFile PathyParser.posixParser s
+    case mb of
+      Nothing ->
+        Foreign.fail
+        $ Foreign.ForeignError
+        $ "Cannot parse string as AbsFile: " <> s
+      Just p -> pure $ SomeJson p
+
+instance writeForeignJsonAnsFile ::
+  JSON.WriteForeign (SomeJson AbsFile) where
+  writeImpl (SomeJson p) =
+    Foreign.unsafeToForeign $ showPath p
 
 
 pathPrinter :: PathyPrinter.Printer

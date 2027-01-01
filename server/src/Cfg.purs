@@ -25,6 +25,7 @@ import Node.FS.Sync as FSSync-- (exists)
 import Common as Common
 import Const as Const
 import Net as Net
+import Db as Db
 
 
 data Error
@@ -42,6 +43,7 @@ newtype Cfg = Cfg
   {
     antiDdos :: AntiDdos.Options
   , webPort  :: Net.Port
+  , db       :: Db.DbOptions
   }
 
 derive newtype instance Show Cfg
@@ -53,6 +55,7 @@ instance Common.Default Cfg where
   def = Cfg
     { antiDdos: Common.def
     , webPort: Const.defaultWebPort
+    , db: Common.def
     }
 
 readCfg :: Common.AppResourcePath -> ExceptT Error Aff Cfg

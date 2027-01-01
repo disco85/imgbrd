@@ -38,11 +38,14 @@ instance Show Error where
 
 
 -- |Application "environment", ie, the environment for read monad
--- |(common data for whole the application)
+-- |(common data for whole the application). Here are concrete types:
+-- |if to decide to switch to another "backend" for AntiDdos or
+-- |another Db, etc - `antiDdos`, `db` types should be changed here
 newtype Env = Env
   {
     cfg        :: Cfg.Cfg
   , antiDdos   :: AntiDdos.AllClientWindows
+  , db         :: Db.SQLiteReconnectable
   , initialCwd :: AbsDir
   }
 
@@ -62,10 +65,14 @@ instance EnvConstructor Cfg.Cfg Effect where
         (AntiDdosError <<< ("newAntiDdos failed: " <> _) <<< show)
       $ liftEither eitherRefAllClients
 
+    let dbHowTo = Db.mkHowToConnectSQLite dbFile Nothing
+    dbRef <- lift $ Db.newSQLiteDbM dbHowTo
+
     initialCwd <- lift Common.getCwd
 
     pure $ Env { cfg: Cfg.Cfg cfg
                , antiDdos: refAllClients
+               , db: dbRef
                , initialCwd: initialCwd
                }
 

@@ -20,6 +20,7 @@ import Effect.Aff (Aff, attempt)
 import Effect.Class (liftEffect, class MonadEffect)
 import Node.FS.Aff as FSAff
 import Node.FS.Sync as FSSync-- (exists)
+import Data.Identity (Identity)
 import Data.Maybe (Maybe(..), maybe, fromMaybe, isJust, isNothing)
 import Data.Newtype (class Newtype, unwrap)
 import Data.String.Common as StringCommon
@@ -36,10 +37,17 @@ import Data.FoldableWithIndex (foldMapWithIndex)
 import Data.Semigroup.Foldable (foldl1)
 import Data.List (List)
 import Data.List as List
-import Pathy (AbsFile)
+import Foreign as Foreign
+import Foreign.Index as ForeignIndex
+import Type.Proxy (Proxy(..))
+import Simple.JSON as JSON
+import Pathy (AbsFile, SandboxedPath, (</>), rootDir, dir)
+import Pathy.Sandboxed (sandboxAny)
 import Effect.Ref as Ref
 import TermMessage as TermMessage
 import Common as Common
+import Const as Const
+
 
 
 -- |Will be executed on every connect to DB
@@ -274,7 +282,9 @@ newtype HowToConnectSQLite = HowToConnectSQLite
     -- |Initial SQL statements
   , initStmt :: String
   }
+
 derive instance Newtype HowToConnectSQLite _
+derive newtype instance Show HowToConnectSQLite
 
 mkHowToConnectSQLite
   :: Common.AppResourcePath -> Maybe String -> HowToConnectSQLite
@@ -282,6 +292,23 @@ mkHowToConnectSQLite file mbInitStmt =
   HowToConnectSQLite
   { file: file
   , initStmt: fromMaybe defaultInitStmt mbInitStmt }
+
+instance Common.Default HowToConnectSQLite where
+  def =
+    let defaultFile =
+          sandboxAny
+            $ rootDir
+            </> dir (Proxy :: Proxy "etc")
+            </> Const.dbFileName
+    in
+      HowToConnectSQLite
+        {
+          file: defaultFile -- XXX fake path tbh
+        , initStmt: defaultInitStmt
+        }
+
+instance Common.Default (DbBackend' HowToConnectSQLite) where
+  def = SQLiteBackend Common.def
 
 
 -- |The concrete type for which DB-related monads should be implemented.
@@ -351,9 +378,11 @@ instance
       DbM $ ReaderT $ Exception.try <<< action
 
 
+type SQLiteReconnectable = Reconnectable SQLite.DB HowToConnectSQLite
+
 -- |Alias for a type for which we implemented all DB related monads,
 -- |ie it is a concrete monad, for SQLite.
-type SQLiteDbM = DbM (Reconnectable SQLite.DB HowToConnectSQLite)
+type SQLiteDbM = DbM SQLiteReconnectable
 
 
 {- |Creates Reader-based `SQLiteDbM` "monad" (actually the argument)
@@ -382,7 +411,7 @@ And the usage of such alternative:
 -}
 newSQLiteDbM
   :: HowToConnectSQLite
-  -> Effect (Ref.Ref (Reconnectable SQLite.DB HowToConnectSQLite))
+  -> Effect (Ref.Ref SQLiteReconnectable)
 newSQLiteDbM howTo =
   Ref.new $ Disconnected { howTo }
 
@@ -760,6 +789,65 @@ instance MonadCreate Error SQLiteDbM where
                   TermMessage.defaultDelim
                   createError
                   (Right closeError)
+
+
+data DbBackend' sqliteArgs {- pgArgs -}
+  = SQLiteBackend sqliteArgs
+  -- | PgBackend pgArgs
+
+
+type DbOptions = DbBackend' HowToConnectSQLite
+type DbBackend = DbBackend' (Ref.Ref SQLiteReconnectable)
+
+instance Show (DbBackend' HowToConnectSQLite) where
+  show (SQLiteBackend howTo) =
+    "SQLiteBackend { " <> show howTo <> " }"
+
+-- instance JSON.ReadForeign (SandboxedPath AbsFile) where
+--   readImpl f = do
+--     s <- Foreign.readString f
+--     case s of
+--       "LinkPreviewTaskId" -> pure LinkPreviewTaskId
+--       _ -> Foreign.fail
+--            $ Foreign.TypeMismatch "TaskId"
+--            $ "Unknown TaskId: " <> s
+
+-- instance JSON.WriteForeign (SandboxedPath AbsFile) where
+--   writeImpl sp =
+--     Foreign.unsafeToForeign $ Common.showPath sp
+
+instance JSON.WriteForeign DbOptions where
+  writeImpl (SQLiteBackend (HowToConnectSQLite howTo)) =
+    JSON.writeImpl
+      { sqlite:
+         { file: Common.showPath howTo.file
+         , initStmt: howTo.initStmt
+         }
+      }
+
+type JsonHowToConnectSQLite =
+  { file :: Common.SomeJson AbsFile
+  , initStmt :: String
+  }
+
+instance JSON.ReadForeign DbOptions where
+  readImpl f = do
+    o <- JSON.readImpl f
+    if ForeignIndex.hasProperty @String @Identity "sqlite" o then do
+      rawHowTo <-
+        ForeignIndex.readProp "sqlite" o
+      howTo <- JSON.readImpl @JsonHowToConnectSQLite rawHowTo
+      let howTo' = HowToConnectSQLite
+                     { file: sandboxAny (unwrap howTo.file)
+                     , initStmt: howTo.initStmt }
+      pure $ SQLiteBackend howTo'
+    -- else if Foreign.isProp "pg" o then
+    --   PostgresBackend <$> Foreign.readProp "pg" o
+    else
+      Foreign.fail
+      $ Foreign.ForeignError
+          "Expected either 'sqlite'" -- or 'pg' property"
+
 
 
 {-
