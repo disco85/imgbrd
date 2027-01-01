@@ -581,12 +581,6 @@ newAntiDdos (Options options) = runExceptT do
   pure { windows: allClients, options: Options options }
 
 
--- newRefAntiDdos :: Options -> Effect (Either Error AntiDdosBackend)
--- newRefAntiDdos options = do
---   res <- newAntiDdos options
---   pure $ map RefBackend res
-
-
 -- |Runs the concrete implementation of `MonadStorage` interface: for a type `AntiDdosM`
 runAntiDdosM
   :: forall a
@@ -674,25 +668,16 @@ isAllowedImpl clientId taskId = atomically do
                     pure Allowed
 
 
+-- |Common interface to AntiDdos, allowing it to be used in any Monad:
+-- |`MonadAntiDdos` is a higher-level interface that hides the lower-level
+-- |`MonadStorage` and `MonadClock` requirements.
+-- |
+-- |To implement this interface, delegate `isAllowed` to `isAllowedImpl`
+-- |using a concrete monad that implements the underlying interfaces,
+-- |such as `MonadStorage` and `MonadClock`.
+-- |
+-- |Alternatively, `isAllowedImpl` can be used directly, but then the
+-- |monad in which it runs must implement those underlying interfaces.
+-- |For example, `AntiDdosM` implements them.
 class Monad m <= MonadAntiDdos m where
   isAllowed :: Common.ClientId -> TaskId -> m Decision
-
-
--- isAllowedEff
---   :: AntiDdosBackend
---   -> Common.ClientId
---   -> TaskId
---   -> Effect Decision
--- isAllowedEff backend clientId taskId =
---   case backend of
---     RefBackend env -> runAntiDdosM env $ isAllowed clientId taskId
-
-    -- SqliteBacked connection ->
-    --   runReaderT
-    --     (runSqliteAntiDdosM clientId taskId now)
-    --     connection
-
-    -- MemcachedBacked connection ->
-    --   runReaderT
-    --     (runMemcachedAntiDdosM clientId taskId now)
-    --     connection
