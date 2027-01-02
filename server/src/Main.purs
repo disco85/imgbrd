@@ -148,7 +148,7 @@ doInitCommand initOptions =
             Const.cfgFileName
             (Just $ Left $ initDir </> Const.cfgFileName)
 
-    -- TODO not DB-agnostic!
+    -- TODO not DB-agnostic! Maybe to support sqlite:<file>, <file>, later: pg:<connect-string>
     dbPath <-
       mapExceptT liftEffect
         $ withExceptT DbPathError

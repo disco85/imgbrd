@@ -81,13 +81,16 @@ validateCfg (RawCfg rawCfg) = do
                  , webPort: rawCfg.webPort
                  , db: dbOptions }
     Nothing -> do
-     -- FIXME the idea with dbFileName is not DB-agnostic!!
-      dbPath <-
+     -- XXX If no DB options in `RawCfg` then assume SQLite
+     -- XXX and try to find its file:
+      sqliteFilePath <-
         mapExceptT liftEffect
           $ withExceptT ValidateError
           $ Common.recognizePath Const.sqliteFilename Nothing
-      let howTo = Db.mkHowToConnectSQLite dbPath Nothing
-      pure Common.def -- TODO
+      let sqliteHowTo = Db.mkHowToConnectSQLite sqliteFilePath Nothing
+      pure $ Cfg { antiDdos: rawCfg.antiDdos
+                 , webPort: rawCfg.webPort
+                 , db: Db.SQLiteBackend sqliteHowTo }
 
 
 readCfg :: Common.AppResourcePath -> ExceptT Error Aff Cfg
