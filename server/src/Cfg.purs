@@ -2,6 +2,7 @@ module Cfg
   ( Cfg(..)
   , CfgRecord(..)
   , readCfg
+  , class MonadWriteCfg
   , writeCfg
   , writeDefaultCfg
   , Error(..)
@@ -14,10 +15,11 @@ import Control.Monad.Except
   , mapExceptT)
 import Simple.JSON as JSON
 import AntiDdos as AntiDdos
-import Data.Maybe (Maybe(..))
-import Data.Newtype (class Newtype)
+import Data.Maybe (Maybe(..), maybe)
+import Data.Newtype (class Newtype, modify)
 import Data.Either (Either(..))
-import Pathy (Abs, File, SandboxedPath)
+import Data.Bifunctor (lmap, rmap)
+import Pathy (Abs, File, AbsDir, SandboxedPath, (</>))
 import Effect (Effect)
 import Effect.Aff (Aff, try)
 -- import Effect.Class (liftEffect)
@@ -60,7 +62,9 @@ newtype Cfg = Cfg (CfgRecord Db.DbOptions)
 derive newtype instance Show Cfg
 derive newtype instance JSON.ReadForeign RawCfg
 derive newtype instance JSON.WriteForeign Cfg
+derive newtype instance JSON.WriteForeign RawCfg
 derive instance Newtype Cfg _
+derive instance Newtype RawCfg _
 
 instance Common.Default Cfg where
   def = Cfg
@@ -68,6 +72,27 @@ instance Common.Default Cfg where
     , webPort: Const.defaultWebPort
     , db: Common.def
     }
+
+defaultRawCfg :: Maybe AbsDir -> RawCfg
+defaultRawCfg mbDir = RawCfg
+  let
+    file =
+      maybe
+        (Right Const.sqliteFilename)
+        (\f -> Left $ f </> Const.sqliteFilename)
+        mbDir
+  in
+    { antiDdos: Common.def
+    , webPort: Const.defaultWebPort
+    , db: Just $ Db.SQLiteBackend
+        $ Db.SQLiteFileOptions
+            { file: Common.SomeJson file
+            }
+    }
+
+instance Common.Default RawCfg where
+  def = defaultRawCfg Nothing
+
 
 validateCfg :: RawCfg -> ExceptT Error Aff Cfg
 validateCfg (RawCfg rawCfg) = do
@@ -113,36 +138,39 @@ readCfg' cfgFilePath = do
       pure cfg
 
 
-writeCfg :: Cfg -> Common.AppResourcePath -> ExceptT Error Aff Unit
-writeCfg cfg cfgFilePath = do
-  writeResult <-
-    lift
-    -- `try` turns exceptions into `Either <SomeException> a`,
-    -- I analyze this Either in `case ...` converting the
-    -- exception into string with `message`:
-    $ try
-    $ FSAff.writeTextFile UTF8
-        (Common.showPath cfgFilePath)
-        (JSON.writeJSON cfg)
+class MonadWriteCfg c where
+  writeCfg :: c -> Common.AppResourcePath -> ExceptT Error Aff Unit
 
-  case writeResult of
-    Left err -> throwError $ WriteError $ message err
-    Right _ -> pure unit
+instance JSON.WriteForeign a => MonadWriteCfg a where
+  writeCfg a cfgFilePath = do
+    writeResult <-
+      lift
+      -- `try` turns exceptions into `Either <SomeException> a`,
+      -- I analyze this Either in `case ...` converting the
+      -- exception into string with `message`:
+      $ try
+      $ FSAff.writeTextFile UTF8
+          (Common.showPath cfgFilePath)
+          (JSON.writeJSON a)
+
+    case writeResult of
+      Left err -> throwError $ WriteError $ message err
+      Right _ -> pure unit
 
 
 -- TODO better to write RawCfg ?
 -- |Writes the default config file but if such file already exists,
 -- |raises `WriteError`
-writeDefaultCfg :: Common.AppResourcePath -> ExceptT Error Aff Unit
-writeDefaultCfg cfgFilePath = do
+writeDefaultCfg
+  :: Common.AppResourcePath
+  -> Maybe AbsDir
+  -> ExceptT Error Aff Unit
+writeDefaultCfg cfgFilePath mbDir = do
   let sCfgFilePath = Common.showPath cfgFilePath
-
   cfgExists <- liftEffect $ FSSync.exists sCfgFilePath
-
   when cfgExists $
     throwError $ WriteError $
       "Configuration file "
         <> sCfgFilePath
         <> " already exists in this directory"
-
-  writeCfg Common.def cfgFilePath
+  writeCfg (defaultRawCfg mbDir) cfgFilePath

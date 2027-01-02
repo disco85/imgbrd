@@ -161,7 +161,7 @@ doInitCommand initOptions =
 
     withExceptT
       (WriteCfgError <<< show)
-      (Cfg.writeDefaultCfg cfgPath)
+      (Cfg.writeDefaultCfg cfgPath $ Just initDir)
 
     withExceptT
       (CreateDbError <<< show @Db.Error) $ do -- in ExceptT

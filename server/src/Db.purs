@@ -828,10 +828,33 @@ instance JSON.WriteForeign DbOptions where
          }
       }
 
--- type JsonHowToConnectSQLite =
---   { file :: Common.SomeJson AbsFile
---   , initStmt :: String
---   }
+instance JSON.WriteForeign RawDbOptions where
+  writeImpl (SQLiteBackend (SQLiteFileOptions args)) =
+    JSON.writeImpl
+      { sqlite:
+         { file: either
+                   Common.showPath
+                   Common.showPath
+                 $ unwrap args.file
+         }
+      }
+  writeImpl (SQLiteBackend (SQLiteFullOptions args)) =
+    JSON.writeImpl
+      { sqlite:
+         { file: either
+                   Common.showPath
+                   Common.showPath
+                 $ unwrap args.file
+         , initStmt: args.initStmt
+         }
+      }
+  writeImpl (SQLiteBackend (SQLiteStmtOptions args)) =
+    JSON.writeImpl
+      { sqlite:
+         {
+           initStmt: args.initStmt
+         }
+      }
 
 instance JSON.ReadForeign RawDbOptions where
   readImpl f = do
