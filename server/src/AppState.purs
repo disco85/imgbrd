@@ -21,6 +21,7 @@ import Pathy (AbsDir)
 -- import Data.Bifunctor (bimap)
 -- import Data.Maybe (maybe)
 import Data.Newtype (class Newtype)
+import Effect.Ref as Ref
 -- import Node.Process as Process
 import AntiDdos as AntiDdos
 import Cfg as Cfg
@@ -38,14 +39,15 @@ instance Show Error where
 
 
 -- |Application "environment", ie, the environment for read monad
--- |(common data for whole the application). Here are concrete types:
--- |if to decide to switch to another "backend" for AntiDdos or
--- |another Db, etc - `antiDdos`, `db` types should be changed here
+-- |(common data for whole the application).
 newtype Env = Env
   {
+-- XXX Here are concrete types: if to decide to switch to another
+-- XXX "backend" for AntiDdos or another Db, etc - `antiDdos`, `db` types
+-- XXX should be changed here
     cfg        :: Cfg.Cfg
   , antiDdos   :: AntiDdos.AllClientWindows
-  , db         :: Db.SQLiteReconnectable
+  , db         :: Ref.Ref Db.SQLiteReconnectable
   , initialCwd :: AbsDir
   }
 
@@ -65,8 +67,9 @@ instance EnvConstructor Cfg.Cfg Effect where
         (AntiDdosError <<< ("newAntiDdos failed: " <> _) <<< show)
       $ liftEither eitherRefAllClients
 
-    let dbHowTo = Db.mkHowToConnectSQLite dbFile Nothing
-    dbRef <- lift $ Db.newSQLiteDbM dbHowTo
+    dbRef <-
+      case cfg.db of
+        Db.SQLiteBackend args -> lift $ Db.newSQLiteDbM args
 
     initialCwd <- lift Common.getCwd
 
