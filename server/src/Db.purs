@@ -303,7 +303,7 @@ instance Common.Default HowToConnectSQLite where
           sandboxAny
             $ rootDir
             </> dir (Proxy :: Proxy "etc")
-            </> Const.dbFileName
+            </> Const.sqliteFilename
     in
       HowToConnectSQLite
         {
@@ -858,12 +858,26 @@ instance JSON.ReadForeign RawDbOptions where
           "Expected either 'sqlite'" -- or 'pg' property"
 
 
--- TODO
+-- |Validates `SQLiteOptions` which comes from raw config file
+-- |(before validation) and clarifies it until `HowToConnectSQLite`
 validateSQLiteOptions
   :: SQLiteOptions -> ExceptT Error Effect HowToConnectSQLite
-validateSQLiteOptions sqliteOptions =
-  pure Common.def
-
+validateSQLiteOptions sqliteOptions = do
+  let
+    mbFile /\ mbInitStmt = case sqliteOptions of
+      SQLiteFileOptions args -> Just args.file /\ Nothing
+      SQLiteFullOptions args -> Just args.file /\ Just args.initStmt
+      SQLiteStmtOptions args -> Nothing /\ Just args.initStmt
+    initStmt = maybe
+                 defaultInitStmt
+                 (_ <> ";\n" <> defaultInitStmt)
+                 mbInitStmt
+    file = maybe (Right Const.sqliteFilename) unwrap mbFile
+  sqlitePath <-
+    withExceptT
+      (OptionsError <<< show)
+      $ Common.recognizePath Const.sqliteFilename (Just file)
+  pure $ HowToConnectSQLite { file: sqlitePath, initStmt: initStmt }
 
 validateDbOptions
   :: RawDbOptions -> ExceptT Error Effect DbOptions

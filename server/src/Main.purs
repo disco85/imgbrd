@@ -148,7 +148,10 @@ doInitCommand initOptions =
             Const.cfgFileName
             (Just $ Left $ initDir </> Const.cfgFileName)
 
-    -- TODO not DB-agnostic! Maybe to support sqlite:<file>, <file>, later: pg:<connect-string>
+    -- XXX Currently, by default, SQLite DB is deploied in
+    -- XXX the `initDir`. In the future (to support other DBs)
+    -- XXX some JSON file can be expected in this dir with
+    -- XXX instructions what DB and how should be initialized
     dbPath <-
       mapExceptT liftEffect
         $ withExceptT DbPathError

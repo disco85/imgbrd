@@ -97,7 +97,7 @@ clearnetClientId ip
 -- |When some HTTP request in rejected with HTTP 492, 503, the header 'Retry-After'
 -- |tells a client when it can retry, it is in seconds >= 0, see more:
 -- |https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After
-type RetryAfter = Seconds  -- TODO switch to Data.Time.Duration (Seconds, Milliseconds, ...)
+type RetryAfter = Seconds
 
 
 type JsonMapEntry k v =
